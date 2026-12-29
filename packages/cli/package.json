@@ -1,0 +1,36 @@
+{
+  "name": "@core-attention/cli",
+  "version": "0.1.0",
+  "description": "CLI for inspecting Core Attention session ledgers and replaying window convergence policies offline.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/core-attention/core-attention.git",
+    "directory": "packages/cli"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "core-attention": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "dependencies": {
+    "@core-attention/core": "workspace:*",
+    "@core-attention/runtime": "workspace:*"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}
