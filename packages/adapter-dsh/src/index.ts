@@ -37,7 +37,8 @@ class CoreAttentionPlugin extends CoreAttentionDshEngine {
 				`(work ${plan.work}, light ${plan.light}, mid ${plan.mid}, ` +
 				`heavy ${plan.heavy}, core ${plan.coreMemory}), ` +
 				`auto=${String(plan.auto)}, recall tools=${String(this.recallRegistered)}, ` +
-				`preset=${this.orchestrator.settings.preset}, observeOnly=${String(this.orchestrator.settings.observeOnly)}`,
+				`preset=${this.orchestrator.settings.preset}, observeOnly=${String(this.orchestrator.settings.observeOnly)}, ` +
+				`retriever=${this.retrieverMode}`,
 		)
 	}
 

@@ -135,4 +135,43 @@ describe('Core Attention harness conformance suite', () => {
 		await orchestrator.handlePressure(subHost)
 		assert.equal(subHost.injectedRecalls.length, 1)
 	})
+
+	it('awaits async retrievers for Channel-1 recall and fails open when the retriever rejects', async () => {
+		const asyncOrch = new AttentionOrchestrator({
+			config: { sessionScope: 'all', recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {
+					await Promise.resolve()
+				},
+				async search() {
+					await Promise.resolve()
+					return [{ id: '0', score: 1.25 }]
+				},
+			}),
+		})
+		const host = new MockHarnessHost({ sessionId: 'async-ok', origin: 'subagent' })
+		host.appendWork('user/message', 'async recall needle 850ms', 100)
+		await asyncOrch.handlePressure(host)
+		assert.equal(host.injectedRecalls.length, 1, 'async Channel-1 recall is awaited and injected')
+		assert.ok(host.injectedRecalls[0].includes('850ms'))
+		assert.deepEqual(host.warnings, [])
+
+		const failingOrch = new AttentionOrchestrator({
+			config: { sessionScope: 'all', recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {
+					throw new Error('retriever unavailable')
+				},
+				async search() {
+					throw new Error('retriever unavailable')
+				},
+			}),
+		})
+		const failingHost = new MockHarnessHost({ sessionId: 'async-fail', origin: 'subagent' })
+		failingHost.appendWork('user/message', 'async recall needle 850ms', 100)
+		const result = await failingOrch.handlePressure(failingHost)
+		assert.equal(result, null, 'recall failure must not abort the turn')
+		assert.equal(failingHost.injectedRecalls.length, 0)
+		assert.ok(failingHost.warnings.some((w) => w.includes('recall injection failed')))
+	})
 })

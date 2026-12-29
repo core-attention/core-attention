@@ -22,6 +22,7 @@
     "test:runtime": "pnpm --filter @core-attention/runtime test",
     "test:dsh": "pnpm --filter @core-attention/dsh test",
     "test:conformance": "pnpm --filter @core-attention/conformance test",
+    "test:hybrid": "pnpm --filter @core-attention/retriever-hybrid test",
     "check": "pnpm build && pnpm test"
   },
   "devDependencies": {

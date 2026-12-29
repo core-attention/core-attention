@@ -20,6 +20,9 @@ importers:
       '@core-attention/core':
         specifier: workspace:*
         version: link:../core
+      '@core-attention/retriever-hybrid':
+        specifier: workspace:*
+        version: link:../retriever-hybrid
       '@core-attention/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -34,6 +37,12 @@ importers:
         version: link:../runtime
 
   packages/core: {}
+
+  packages/retriever-hybrid:
+    dependencies:
+      '@core-attention/core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/runtime:
     dependencies:

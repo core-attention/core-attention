@@ -36,6 +36,19 @@
           enabled: true
           topK: 8
           injectTopK: 3
+          # Optional OpenAI-compatible embeddings (defaults: enabled=false, pure BM25).
+          # Omit here so CORE_ATTENTION_EMBEDDING_* env vars or profile overrides work
+          # cleanly; uncomment or configure in DSH settings UI to enable hybrid RRF:
+          # embedding:
+          #   enabled: true
+          #   baseURL: 'http://127.0.0.1:11434/v1'
+          #   model: 'bge-m3'
+          #   apiKeyEnv: ''
+          #   apiKey: ''
+          #   dimensions: 0
+          #   timeoutMs: 5000
+          #   vectorWeight: 0.6
+          #   rrfK: 60
         ledger:
           enabled: true
         storage:

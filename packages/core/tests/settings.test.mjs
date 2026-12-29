@@ -17,6 +17,7 @@ import {
 	PRESETS,
 	parseEnv,
 	resolveBudget,
+	resolveEmbeddingApiKey,
 	resolveSettings,
 } from '../dist/index.js'
 
@@ -60,6 +61,17 @@ test('defaults reproduce the shipped plugin behavior', () => {
 		maxBlockTokens: 1024,
 		salienceWeight: undefined,
 		halfLifeSeqs: undefined,
+		embedding: {
+			enabled: false,
+			baseURL: '',
+			model: '',
+			apiKeyEnv: '',
+			apiKey: '',
+			dimensions: 0,
+			timeoutMs: 5000,
+			vectorWeight: 0.6,
+			rrfK: 60,
+		},
 	})
 	assert.deepEqual(settings.ledger, { enabled: true, path: '', maxBytes: 0, rotateKeep: 3 })
 	assert.equal(settings.sessionScope, 'subagent')
@@ -381,6 +393,17 @@ test('recall settings map from config and env with defaults for invalid fields',
 		maxBlockTokens: 512,
 		salienceWeight: 0,
 		halfLifeSeqs: 256,
+		embedding: {
+			enabled: false,
+			baseURL: '',
+			model: '',
+			apiKeyEnv: '',
+			apiKey: '',
+			dimensions: 0,
+			timeoutMs: 5000,
+			vectorWeight: 0.6,
+			rrfK: 60,
+		},
 	})
 
 	const invalid = resolveSettings(
@@ -403,6 +426,17 @@ test('recall settings map from config and env with defaults for invalid fields',
 		maxBlockTokens: 1024,
 		salienceWeight: undefined,
 		halfLifeSeqs: undefined,
+		embedding: {
+			enabled: false,
+			baseURL: '',
+			model: '',
+			apiKeyEnv: '',
+			apiKey: '',
+			dimensions: 0,
+			timeoutMs: 5000,
+			vectorWeight: 0.6,
+			rrfK: 60,
+		},
 	})
 
 	const fromEnv = resolveSettings(
@@ -626,4 +660,247 @@ test('resolveSettings never mutates its inputs and detaches its output', () => {
 	settings.budget.explicit.maxTokens = false
 	assert.deepEqual(config, configSnapshot)
 	assert.equal(PRESETS.tight.window.work, 32768, 'preset constant not mutated by resolution')
+})
+
+// ---------------------------------------------------------- recall.embedding
+
+const EMBEDDING_DEFAULTS = {
+	enabled: false,
+	baseURL: '',
+	model: '',
+	apiKeyEnv: '',
+	apiKey: '',
+	dimensions: 0,
+	timeoutMs: 5000,
+	vectorWeight: 0.6,
+	rrfK: 60,
+}
+
+test('recall.embedding resolves defaults with strict env names', () => {
+	const settings = resolveSettings({}, {})
+	assert.deepEqual(settings.recall.embedding, EMBEDDING_DEFAULTS)
+	assert.equal(ENV.embeddingEnabled, 'CORE_ATTENTION_EMBEDDING_ENABLED')
+	assert.equal(ENV.embeddingBaseURL, 'CORE_ATTENTION_EMBEDDING_BASE_URL')
+	assert.equal(ENV.embeddingModel, 'CORE_ATTENTION_EMBEDDING_MODEL')
+	assert.equal(ENV.embeddingApiKeyEnv, 'CORE_ATTENTION_EMBEDDING_API_KEY_ENV')
+	assert.equal(ENV.embeddingApiKey, 'CORE_ATTENTION_EMBEDDING_API_KEY')
+	assert.equal(ENV.embeddingDimensions, 'CORE_ATTENTION_EMBEDDING_DIMENSIONS')
+	assert.equal(ENV.embeddingTimeoutMs, 'CORE_ATTENTION_EMBEDDING_TIMEOUT_MS')
+	assert.equal(ENV.embeddingVectorWeight, 'CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT')
+	assert.equal(ENV.embeddingRrfK, 'CORE_ATTENTION_EMBEDDING_RRF_K')
+})
+
+test('recall.embedding maps explicit config values and trims strings', () => {
+	const settings = resolveSettings(
+		{
+			recall: {
+				embedding: {
+					enabled: true,
+					baseURL: '  http://localhost:8080/v1  ',
+					model: '  text-embedding-local  ',
+					apiKeyEnv: '  MY_EMBED_KEY  ',
+					apiKey: '  inline-secret  ',
+					dimensions: 768,
+					timeoutMs: 9000,
+					vectorWeight: 0.35,
+					rrfK: 40,
+				},
+			},
+		},
+		{},
+	)
+	assert.deepEqual(settings.recall.embedding, {
+		enabled: true,
+		baseURL: 'http://localhost:8080/v1',
+		model: 'text-embedding-local',
+		apiKeyEnv: 'MY_EMBED_KEY',
+		apiKey: 'inline-secret',
+		dimensions: 768,
+		timeoutMs: 9000,
+		vectorWeight: 0.35,
+		rrfK: 40,
+	})
+	assert.deepEqual(settings.warnings, [])
+})
+
+test('recall.embedding env wins over defaults and loses to explicit config', () => {
+	const fromEnv = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_EMBEDDING_ENABLED: 'true',
+			CORE_ATTENTION_EMBEDDING_BASE_URL: ' http://127.0.0.1:9000/v1 ',
+			CORE_ATTENTION_EMBEDDING_MODEL: 'local-embed-v1',
+			CORE_ATTENTION_EMBEDDING_API_KEY_ENV: 'LOCAL_EMBED_TOKEN',
+			CORE_ATTENTION_EMBEDDING_API_KEY: ' sk-inline ',
+			CORE_ATTENTION_EMBEDDING_DIMENSIONS: '1024',
+			CORE_ATTENTION_EMBEDDING_TIMEOUT_MS: '2500',
+			CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT: '0.75',
+			CORE_ATTENTION_EMBEDDING_RRF_K: '30',
+		},
+	)
+	assert.deepEqual(fromEnv.recall.embedding, {
+		enabled: true,
+		baseURL: 'http://127.0.0.1:9000/v1',
+		model: 'local-embed-v1',
+		apiKeyEnv: 'LOCAL_EMBED_TOKEN',
+		apiKey: 'sk-inline',
+		dimensions: 1024,
+		timeoutMs: 2500,
+		vectorWeight: 0.75,
+		rrfK: 30,
+	})
+	assert.deepEqual(fromEnv.warnings, [])
+
+	const explicitWins = resolveSettings(
+		{
+			recall: {
+				embedding: {
+					enabled: false,
+					baseURL: 'http://explicit/v1',
+					model: 'explicit-model',
+					dimensions: 256,
+					timeoutMs: 1000,
+					vectorWeight: 0.2,
+					rrfK: 10,
+				},
+			},
+		},
+		{
+			CORE_ATTENTION_EMBEDDING_ENABLED: 'true',
+			CORE_ATTENTION_EMBEDDING_BASE_URL: 'http://env/v1',
+			CORE_ATTENTION_EMBEDDING_MODEL: 'env-model',
+			CORE_ATTENTION_EMBEDDING_DIMENSIONS: '1024',
+			CORE_ATTENTION_EMBEDDING_TIMEOUT_MS: '2500',
+			CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT: '0.75',
+			CORE_ATTENTION_EMBEDDING_RRF_K: '30',
+		},
+	)
+	assert.equal(explicitWins.recall.embedding.enabled, false)
+	assert.equal(explicitWins.recall.embedding.baseURL, 'http://explicit/v1')
+	assert.equal(explicitWins.recall.embedding.model, 'explicit-model')
+	assert.equal(explicitWins.recall.embedding.dimensions, 256)
+	assert.equal(explicitWins.recall.embedding.timeoutMs, 1000)
+	assert.equal(explicitWins.recall.embedding.vectorWeight, 0.2)
+	assert.equal(explicitWins.recall.embedding.rrfK, 10)
+})
+
+test('recall.embedding vectorWeight is clamped to [0, 1] from config and env', () => {
+	assert.equal(resolveSettings({ recall: { embedding: { vectorWeight: 0 } } }, {}).recall.embedding.vectorWeight, 0)
+	assert.equal(resolveSettings({ recall: { embedding: { vectorWeight: 1 } } }, {}).recall.embedding.vectorWeight, 1)
+	assert.equal(resolveSettings({ recall: { embedding: { vectorWeight: -0.5 } } }, {}).recall.embedding.vectorWeight, 0)
+	assert.equal(resolveSettings({ recall: { embedding: { vectorWeight: 2.5 } } }, {}).recall.embedding.vectorWeight, 1)
+	assert.equal(
+		resolveSettings({}, { CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT: '3' }).recall.embedding.vectorWeight,
+		1,
+	)
+	assert.equal(
+		resolveSettings({}, { CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT: '-2' }).recall.embedding.vectorWeight,
+		0,
+	)
+})
+
+test('recall.embedding invalid numbers produce warnings and fall back to defaults', () => {
+	const settings = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_EMBEDDING_DIMENSIONS: 'abc',
+			CORE_ATTENTION_EMBEDDING_TIMEOUT_MS: '0',
+			CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT: 'half',
+			CORE_ATTENTION_EMBEDDING_RRF_K: '-5',
+		},
+	)
+	assert.deepEqual(settings.recall.embedding, EMBEDDING_DEFAULTS)
+	assert.equal(settings.warnings.length, 4)
+	assert.ok(settings.warnings.some((w) => w.includes('CORE_ATTENTION_EMBEDDING_DIMENSIONS')))
+	assert.ok(settings.warnings.some((w) => w.includes('CORE_ATTENTION_EMBEDDING_TIMEOUT_MS')))
+	assert.ok(settings.warnings.some((w) => w.includes('CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT')))
+	assert.ok(settings.warnings.some((w) => w.includes('CORE_ATTENTION_EMBEDDING_RRF_K')))
+
+	// Non-integer dimensions are rejected.
+	const fractional = resolveSettings({}, { CORE_ATTENTION_EMBEDDING_DIMENSIONS: '12.5' })
+	assert.equal(fractional.recall.embedding.dimensions, 0)
+	assert.ok(fractional.warnings.some((w) => w.includes('CORE_ATTENTION_EMBEDDING_DIMENSIONS')))
+
+	// Zero dimensions is valid (model default).
+	const zeroDims = resolveSettings({}, { CORE_ATTENTION_EMBEDDING_DIMENSIONS: '0' })
+	assert.equal(zeroDims.recall.embedding.dimensions, 0)
+	assert.deepEqual(zeroDims.warnings, [])
+
+	// Invalid explicit values fall back to defaults too.
+	const invalidExplicit = resolveSettings(
+		{
+			recall: {
+				embedding: {
+					dimensions: -4,
+					timeoutMs: Number.NaN,
+					vectorWeight: 'heavy',
+					rrfK: 0,
+				},
+			},
+		},
+		{},
+	)
+	assert.deepEqual(invalidExplicit.recall.embedding, EMBEDDING_DEFAULTS)
+})
+
+test('CORE_ATTENTION_EMBEDDING_API_KEY accepts empty strings and never leaks into warnings', () => {
+	const parsedEmpty = parseEnv({ CORE_ATTENTION_EMBEDDING_API_KEY: '   ' })
+	assert.deepEqual(parsedEmpty.warnings, [])
+	assert.equal(parsedEmpty.config.recall.embedding.apiKey, '')
+
+	const secret = 'sk-super-secret-value-do-not-echo-12345'
+	const settings = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_EMBEDDING_API_KEY: secret,
+			CORE_ATTENTION_EMBEDDING_TIMEOUT_MS: 'oops',
+			CORE_ATTENTION_EMBEDDING_DIMENSIONS: 'bad',
+		},
+	)
+	assert.equal(settings.recall.embedding.apiKey, secret)
+	for (const warning of settings.warnings) {
+		assert.equal(warning.includes(secret), false, 'raw apiKey must never appear in warnings')
+	}
+	const parsed = parseEnv({ CORE_ATTENTION_EMBEDDING_API_KEY: secret })
+	assert.deepEqual(parsed.warnings, [])
+	for (const warning of parsed.warnings) assert.equal(warning.includes(secret), false)
+})
+
+test('resolveEmbeddingApiKey prefers apiKey, then apiKeyEnv, then empty string', () => {
+	const env = { EMBED_TOKEN: '  from-env  ', EMPTY_TOKEN: '', BLANK_TOKEN: '   ' }
+
+	assert.equal(
+		resolveEmbeddingApiKey({ apiKey: '  inline  ', apiKeyEnv: 'EMBED_TOKEN' }, env),
+		'inline',
+		'non-empty inline apiKey wins over env lookup',
+	)
+	assert.equal(
+		resolveEmbeddingApiKey({ apiKey: '   ', apiKeyEnv: '  EMBED_TOKEN  ' }, env),
+		'from-env',
+		'blank inline apiKey falls back to trimmed env lookup',
+	)
+	assert.equal(resolveEmbeddingApiKey({ apiKey: '', apiKeyEnv: 'MISSING' }, env), '')
+	assert.equal(resolveEmbeddingApiKey({ apiKey: '', apiKeyEnv: 'EMPTY_TOKEN' }, env), '')
+	assert.equal(resolveEmbeddingApiKey({ apiKey: '', apiKeyEnv: 'BLANK_TOKEN' }, env), '')
+	assert.equal(resolveEmbeddingApiKey({ apiKey: '', apiKeyEnv: '' }, env), '')
+	assert.equal(resolveEmbeddingApiKey({ apiKey: '', apiKeyEnv: 'EMBED_TOKEN' }, {}), '')
+})
+
+test('resolveEmbeddingApiKey works end-to-end with resolveSettings', () => {
+	const secret = 'sk-end-to-end-secret-xyz'
+	const inline = resolveSettings(
+		{},
+		{ CORE_ATTENTION_EMBEDDING_API_KEY: secret, CORE_ATTENTION_EMBEDDING_API_KEY_ENV: 'OTHER_TOKEN' },
+	)
+	assert.equal(
+		resolveEmbeddingApiKey(inline.recall.embedding, { OTHER_TOKEN: 'from-other' }),
+		secret,
+	)
+	for (const warning of inline.warnings) assert.equal(warning.includes(secret), false)
+
+	const byEnv = resolveSettings({}, { CORE_ATTENTION_EMBEDDING_API_KEY: '', CORE_ATTENTION_EMBEDDING_API_KEY_ENV: 'OTHER_TOKEN' })
+	assert.equal(resolveEmbeddingApiKey(byEnv.recall.embedding, { OTHER_TOKEN: ' from-other ' }), 'from-other')
+
+	const none = resolveSettings({}, {})
+	assert.equal(resolveEmbeddingApiKey(none.recall.embedding, {}), '')
 })

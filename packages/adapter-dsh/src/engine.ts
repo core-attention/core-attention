@@ -15,6 +15,7 @@ import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { configSchema } from './config-schema.js'
 import { createDshHostPort, DshSessionLogPort, messageText } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
+import { buildRetrieverFactory } from './dsh-retriever.js'
 
 const BASIC_KEYS = [
 	'thresholdRatio',
@@ -41,6 +42,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 	static override Config = configSchema()
 
 	readonly orchestrator: AttentionOrchestrator
+	readonly retrieverMode: string
 	private readonly _pending = new Map<string, SpanCommitRequest>()
 
 	constructor(ctx: DshContext, config: Record<string, unknown> = {}, env: Record<string, string | undefined> = process.env) {
@@ -57,7 +59,9 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 
 		super(ctx, basic)
 
-		this.orchestrator = new AttentionOrchestrator({ settings })
+		const { retrieverFactory, mode } = buildRetrieverFactory(settings, env, (msg) => this._warn(msg))
+		this.retrieverMode = mode
+		this.orchestrator = new AttentionOrchestrator({ settings, retrieverFactory })
 		for (const warning of settings.warnings) this._warn(`config: ${warning}`)
 
 		ctx.on('agent/pre-step', ({ agent }: { agent: { session: DshSession } }, next: () => unknown) => {

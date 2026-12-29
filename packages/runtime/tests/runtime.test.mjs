@@ -144,3 +144,147 @@ describe('@core-attention/runtime', () => {
 		assert.equal(anchors.includes('== OLDER HISTORY'), false)
 	})
 })
+
+describe('@core-attention/runtime async retrievers', () => {
+	it('LogIndex.searchAsync supports an async Retriever returning Promise<RetrieverMatch[]>', async () => {
+		const events = [
+			{ seq: 0, kind: 'user/message', text: 'alpha-991 threshold' },
+			{ seq: 1, kind: 'assistant/message', text: 'beta-772 whatever' },
+		]
+		const log = makeLog('async-1', events)
+		const added = []
+		let disposed = 0
+		const idx = new LogIndex({
+			retrieverFactory: () => ({
+				async add(id, text) {
+					await Promise.resolve()
+					added.push([id, text])
+				},
+				async search(query, topK) {
+					await Promise.resolve()
+					// Async retriever: only return docs matching "alpha"
+					if (!query.includes('alpha')) return []
+					return [{ id: '0', score: 0.9 }, { id: '99', score: 0.5 }].slice(0, topK ?? 8)
+				},
+				dispose() {
+					disposed += 1
+				},
+			}),
+		})
+
+		const hits = await idx.searchAsync(log, 'alpha', 3)
+		assert.deepEqual(added.map(([id]) => id), ['0', '1'], 'both indexable events are awaited in order')
+		assert.equal(hits.length, 1, 'unknown ids are dropped')
+		assert.equal(hits[0].doc.seq, 0)
+
+		// Salience ranking matches the sync path: importance 1 for user/message
+		const syncLike = new LogIndex()
+		const syncHits = syncLike.search(log, 'alpha', 3)
+		assert.equal(syncHits.length, 1)
+		assert.ok(hits[0].score > 0, 'score is positive and salience-adjusted')
+
+		idx.forget('async-1')
+		assert.equal(disposed, 1, 'forget calls retriever.dispose()')
+	})
+
+	it('LogIndex.forget tolerates a throwing dispose()', () => {
+		const log = makeLog('async-2', [{ seq: 0, kind: 'user/message', text: 'hello' }])
+		const idx = new LogIndex({
+			retrieverFactory: () => ({
+				add() {},
+				search() {
+					return []
+				},
+				dispose() {
+					throw new Error('dispose boom')
+				},
+			}),
+		})
+		idx.ensure(log)
+		assert.equal(idx.sessions.has('async-2'), true)
+		assert.doesNotThrow(() => idx.forget('async-2'))
+		assert.equal(idx.sessions.has('async-2'), false)
+	})
+
+	it('AttentionOrchestrator.handlePressure awaits async Channel-1 recall and fails open on rejection', async () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: { recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {
+					await Promise.resolve()
+				},
+				async search() {
+					await Promise.resolve()
+					return [{ id: '0', score: 2.5 }]
+				},
+			}),
+		})
+
+		const log = makeLog('async-3', [{ seq: 0, kind: 'user/message', text: 'remember threshold 850ms' }])
+		const injected = []
+		const warnings = []
+		const host = {
+			sessionId: 'async-3',
+			origin: 'subagent',
+			cwd: '/workspace/app',
+			log,
+			classifySurface: () => [{ seq: 0, tokens: 100, kind: 'work', tier: null, type: 'user/message' }],
+			isBalancedBefore: () => true,
+			isBalancedAfter: () => true,
+			injectRecallBlock: (text) => injected.push(text),
+			commitSpan: async () => ({}),
+			warn: (message) => warnings.push(message),
+		}
+
+		await orchestrator.handlePressure(host)
+		assert.equal(injected.length, 1, 'async recall block is injected after await')
+		assert.ok(injected[0].includes('850ms'))
+		assert.deepEqual(warnings, [])
+
+		// Async retriever that rejects must fail open: turn still completes.
+		const failing = new AttentionOrchestrator({
+			config: { recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {
+					throw new Error('embedding backend offline')
+				},
+				async search() {
+					throw new Error('embedding backend offline')
+				},
+			}),
+		})
+		const failingWarnings = []
+		const failingInjected = []
+		const failingHost = {
+			...host,
+			sessionId: 'async-4',
+			injectRecallBlock: (text) => failingInjected.push(text),
+			warn: (message, error) => failingWarnings.push(`${message}: ${error?.message ?? ''}`),
+		}
+		const result = await failing.handlePressure(failingHost)
+		assert.equal(result, null)
+		assert.equal(failingInjected.length, 0)
+		assert.ok(failingWarnings.some((w) => w.includes('recall injection failed')))
+	})
+
+	it('searchHistoryAsync works over an async retriever and sync searchHistory stays intact', async () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: { window: { work: 1000 } },
+			retrieverFactory: () => ({
+				async add() {
+					await Promise.resolve()
+				},
+				async search(query) {
+					await Promise.resolve()
+					return query.includes('needle') ? [{ id: '0', score: 1.5 }] : []
+				},
+			}),
+		})
+		const log = makeLog('async-5', [{ seq: 0, kind: 'user/message', text: 'needle alpha-991' }])
+		const res = await orchestrator.searchHistoryAsync(log, 'needle')
+		assert.equal(res.hits, 1)
+		assert.ok(res.text.includes('alpha-991'))
+
+		await assert.rejects(() => orchestrator.searchHistoryAsync(log, '   '), /non-empty query/)
+	})
+})

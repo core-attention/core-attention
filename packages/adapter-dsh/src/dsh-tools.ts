@@ -36,10 +36,10 @@ export function searchHistoryTool(orchestrator: AttentionOrchestrator, options: 
 			},
 			render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: String(value.text) }],
 		},
-		execute(args: { query?: string }, exec: { agent?: { session?: DshSession } }) {
+		async execute(args: { query?: string }, exec: { agent?: { session?: DshSession } }) {
 			const session = exec.agent?.session
 			if (!session) throw new Error('search_history requires an active session (exec.agent was undefined)')
-			return orchestrator.searchHistory(new DshSessionLogPort(session), String(args.query ?? ''), topK)
+			return await orchestrator.searchHistoryAsync(new DshSessionLogPort(session), String(args.query ?? ''), topK)
 		},
 		presentCall(args: { query?: string }) {
 			return {

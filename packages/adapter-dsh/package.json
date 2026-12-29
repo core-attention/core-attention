@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@core-attention/core": "workspace:*",
+    "@core-attention/retriever-hybrid": "workspace:*",
     "@core-attention/runtime": "workspace:*"
   },
   "peerDependencies": {

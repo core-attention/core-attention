@@ -83,6 +83,22 @@ export interface LogIndexOptions {
 	retrieverFactory?: RetrieverFactory
 }
 
+function isThenable<T = unknown>(value: unknown): value is PromiseLike<T> {
+	return (
+		value !== null &&
+		(typeof value === 'object' || typeof value === 'function') &&
+		typeof (value as { then?: unknown }).then === 'function'
+	)
+}
+
+/** Resolve a retriever's result, awaiting it when the implementation is async. */
+async function awaitSearchResult(
+	result: ReturnType<Retriever['search']>,
+): Promise<Map<string, number> | RetrieverMatch[]> {
+	if (isThenable<Map<string, number> | RetrieverMatch[]>(result)) return await result
+	return result
+}
+
 function normalizeSearchResult(result: Map<string, number> | RetrieverMatch[]): [string, number][] {
 	if (result instanceof Map) return [...result.entries()]
 	if (Array.isArray(result)) {
@@ -121,13 +137,84 @@ export class LogIndex {
 	}
 
 	ensure(log: SessionLogPort): SessionIndexState {
+		const state = this._stateFor(log)
+		const total = Number(log.length)
+		for (const doc of this._pendingDocs(log, state, total)) {
+			state.docs.push(doc)
+			const added = state.index.add(doc.id, doc.text)
+			if (isThenable(added)) {
+				// Async retriever used through the sync API: attaching a handler
+				// ensures a rejected promise never surfaces as unhandled.
+				void added.then(undefined, () => {})
+			}
+		}
+		state.scannedTo = total
+		return state
+	}
+
+	/**
+	 * Await-aware counterpart to {@link ensure}. Indexes every newly appended
+	 * event, awaiting each `add` in order when the retriever is asynchronous.
+	 */
+	async ensureAsync(log: SessionLogPort): Promise<SessionIndexState> {
+		const state = this._stateFor(log)
+		const total = Number(log.length)
+		for (const doc of this._pendingDocs(log, state, total)) {
+			state.docs.push(doc)
+			await state.index.add(doc.id, doc.text)
+		}
+		state.scannedTo = total
+		return state
+	}
+
+	search(log: SessionLogPort, query: string, k = 8): RankedHit[] {
+		const state = this.ensure(log)
+		const raw = state.index.search(query, k * 4)
+		if (isThenable<Map<string, number> | RetrieverMatch[]>(raw)) {
+			// Async retriever searched through the sync API cannot yield hits.
+			void raw.then(undefined, () => {})
+			return []
+		}
+		return this._rank(state, normalizeSearchResult(raw), k)
+	}
+
+	/**
+	 * Await-aware counterpart to {@link search}: indexes pending events, awaits
+	 * the retriever when async, and applies the same recency × importance
+	 * salience ranking as {@link search}.
+	 */
+	async searchAsync(log: SessionLogPort, query: string, k = 8): Promise<RankedHit[]> {
+		const state = await this.ensureAsync(log)
+		const result = await awaitSearchResult(state.index.search(query, k * 4))
+		return this._rank(state, normalizeSearchResult(result), k)
+	}
+
+	forget(sessionId: string): void {
+		const key = String(sessionId)
+		const state = this.sessions.get(key)
+		if (state !== undefined) {
+			try {
+				state.index.dispose?.()
+			} catch {
+				// Lifecycle cleanup must never prevent state eviction.
+			}
+		}
+		this.sessions.delete(key)
+	}
+
+	private _stateFor(log: SessionLogPort): SessionIndexState {
 		const id = String(log.id)
 		let state = this.sessions.get(id)
 		if (state === undefined) {
 			state = { index: this.retrieverFactory(), scannedTo: 0, docs: [] }
 			this.sessions.set(id, state)
 		}
-		const total = Number(log.length)
+		return state
+	}
+
+	/** Collect indexable docs for events appended past `state.scannedTo`. */
+	private _pendingDocs(log: SessionLogPort, state: SessionIndexState, total: number): IndexedDoc[] {
+		const out: IndexedDoc[] = []
 		for (let seq = state.scannedTo; seq < total; seq += 1) {
 			const event = log.eventAt(seq)
 			if (!event || !INDEXED_EVENTS.has(event.kind)) continue
@@ -136,17 +223,12 @@ export class LogIndex {
 			}
 			const text = renderCanonicalEventText(event)
 			if (!text || isOffloadText(text)) continue
-			const doc: IndexedDoc = { id: String(seq), seq, type: event.kind, name: event.name, text }
-			state.docs.push(doc)
-			state.index.add(doc.id, text)
+			out.push({ id: String(seq), seq, type: event.kind, name: event.name, text })
 		}
-		state.scannedTo = total
-		return state
+		return out
 	}
 
-	search(log: SessionLogPort, query: string, k = 8): RankedHit[] {
-		const state = this.ensure(log)
-		const entries = normalizeSearchResult(state.index.search(query, k * 4))
+	private _rank(state: SessionIndexState, entries: [string, number][], k: number): RankedHit[] {
 		if (entries.length === 0) return []
 		const byId = new Map(state.docs.map((doc) => [doc.id, doc]))
 		const newestSeq = Number.isFinite(state.scannedTo) ? Math.max(0, state.scannedTo - 1) : 0
@@ -160,10 +242,6 @@ export class LogIndex {
 			ranked.push({ doc, score: bm25 * (1 + this.salienceWeight * salience), bm25, salience })
 		}
 		return ranked.sort((a, b) => b.score - a.score).slice(0, k)
-	}
-
-	forget(sessionId: string): void {
-		this.sessions.delete(String(sessionId))
 	}
 }
 

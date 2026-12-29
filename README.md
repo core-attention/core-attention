@@ -16,13 +16,15 @@ Dependency direction is strictly inward:
 packages/adapter-dsh (@core-attention/dsh)  ──┐
 packages/adapter-pi  (@core-attention/pi)   ──┼──▶ packages/runtime (@core-attention/runtime) ──▶ packages/core (@core-attention/core)
 packages/conformance (private test suite)   ──┘
+packages/adapter-dsh (@core-attention/dsh)  ──────▶ packages/retriever-hybrid (@core-attention/retriever-hybrid) ──▶ packages/core
 ```
 
 | Package | Role | External Runtime Deps |
 |---|---|---|
 | [`packages/core`](./packages/core) | Pure policy engine, convergence state machine, guards, offload, trust boundary, metrics, settings, and canonical SPI types (`SessionLogPort`, `HarnessHostPort`, `Retriever`) | None (`node:crypto` only) |
 | [`packages/runtime`](./packages/runtime) | Harness-agnostic `AttentionOrchestrator`, incremental `LogIndex` (BM25 × salience), `CoreMemoryStore`, rotating `Ledger`/`JsonlStore`, canonical tool executors, and context protocol prompt | `@core-attention/core` |
-| [`packages/adapter-dsh`](./packages/adapter-dsh) | Thin DeepSeek Harness (`dsh`) compaction bundle (`@core-attention/dsh`), `cordis.patch.yml`, `schemastery` config schema, tools/prompt bindings | `@core-attention/core`, `@core-attention/runtime` (`@deepseek-ai/*` via `peerDependencies`) |
+| [`packages/retriever-hybrid`](./packages/retriever-hybrid) | Optional zero-dependency hybrid `Retriever`: BM25 fused via RRF with any OpenAI-compatible `/v1/embeddings` server (Ollama, llama.cpp, vLLM, Lemonade, hosted APIs); lazy batching, circuit breaker, fail-open fallback to BM25 | `@core-attention/core` |
+| [`packages/adapter-dsh`](./packages/adapter-dsh) | Thin DeepSeek Harness (`dsh`) compaction bundle (`@core-attention/dsh`), `cordis.patch.yml`, `schemastery` config schema, tools/prompt bindings, optional hybrid retriever wiring (`recall.embedding`) | `@core-attention/core`, `@core-attention/runtime`, `@core-attention/retriever-hybrid` (`@deepseek-ai/*` via `peerDependencies`) |
 | [`packages/conformance`](./packages/conformance) | Shared harness-independent conformance test suite verifying convergence, layout, offload, recall, guards, and audit invariants | Workspace packages (private) |
 
 ## Quick Start
@@ -54,6 +56,39 @@ dsh --profile core-attention-dev \
 ```
 
 See [`docs/architecture.md`](./docs/architecture.md) for layering rules, SPI contracts, and extension guidelines.
+
+### Optional Hybrid Recall (BM25 + Embeddings)
+
+`search_history` uses pure BM25 by default — no configuration or network access is required. To optionally add semantic recall, enable `recall.embedding` in your profile's `cordis.patch.yml` (or via `CORE_ATTENTION_EMBEDDING_*` env vars). Any OpenAI-compatible `/v1/embeddings` endpoint works and failures fall back to BM25 transparently:
+
+```yaml
+# Local keyless server (Ollama / llama.cpp / Lemonade)
+- id: core-attention-compaction
+  config:
+    recall:
+      embedding:
+        enabled: true
+        baseURL: http://127.0.0.1:11434/v1
+        model: bge-m3
+```
+
+```yaml
+# Hosted OpenAI-compatible API — prefer apiKeyEnv (reads CORE_ATTENTION_EMBEDDING_API_KEY / your env var)
+- id: core-attention-compaction
+  config:
+    recall:
+      embedding:
+        enabled: true
+        baseURL: https://api.example.com/v1
+        model: text-embedding-3-small
+        apiKeyEnv: OPENAI_API_KEY
+        dimensions: 1024
+        vectorWeight: 0.6
+        timeoutMs: 5000
+        rrfK: 60
+```
+
+`apiKey` (inline) is also accepted but discouraged; `apiKey` / resolved secrets are never logged. See [`packages/retriever-hybrid`](./packages/retriever-hybrid/README.md) for the retriever details.
 
 ## License
 

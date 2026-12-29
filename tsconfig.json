@@ -4,6 +4,7 @@
     { "path": "./packages/core" },
     { "path": "./packages/runtime" },
     { "path": "./packages/adapter-dsh" },
-    { "path": "./packages/conformance" }
+    { "path": "./packages/conformance" },
+    { "path": "./packages/retriever-hybrid" }
   ]
 }

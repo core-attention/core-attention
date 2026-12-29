@@ -46,6 +46,15 @@ export const ENV = Object.freeze({
 	allowHeavySelfMerge: 'CORE_ATTENTION_ALLOW_HEAVY_SELF_MERGE',
 	offloadEnabled: 'CORE_ATTENTION_OFFLOAD_ENABLED',
 	offloadThreshold: 'CORE_ATTENTION_OFFLOAD_THRESHOLD',
+	embeddingEnabled: 'CORE_ATTENTION_EMBEDDING_ENABLED',
+	embeddingBaseURL: 'CORE_ATTENTION_EMBEDDING_BASE_URL',
+	embeddingModel: 'CORE_ATTENTION_EMBEDDING_MODEL',
+	embeddingApiKeyEnv: 'CORE_ATTENTION_EMBEDDING_API_KEY_ENV',
+	embeddingApiKey: 'CORE_ATTENTION_EMBEDDING_API_KEY',
+	embeddingDimensions: 'CORE_ATTENTION_EMBEDDING_DIMENSIONS',
+	embeddingTimeoutMs: 'CORE_ATTENTION_EMBEDDING_TIMEOUT_MS',
+	embeddingVectorWeight: 'CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT',
+	embeddingRrfK: 'CORE_ATTENTION_EMBEDDING_RRF_K',
 })
 
 export interface ResolvedOffloadSettings {
@@ -55,6 +64,21 @@ export interface ResolvedOffloadSettings {
 	hardCharLimit: number
 }
 
+export interface ResolvedEmbeddingSettings {
+	enabled: boolean
+	baseURL: string
+	model: string
+	apiKeyEnv: string
+	apiKey: string
+	/** Embedding vector dimensions; `0` means the model's default. */
+	dimensions: number
+	timeoutMs: number
+	/** Relative weight of the vector leg in hybrid fusion, clamped to `[0, 1]`. */
+	vectorWeight: number
+	/** Reciprocal-rank-fusion smoothing constant. */
+	rrfK: number
+}
+
 export interface ResolvedRecallSettings {
 	enabled: boolean
 	topK: number
@@ -62,6 +86,7 @@ export interface ResolvedRecallSettings {
 	maxBlockTokens: number
 	salienceWeight: number | undefined
 	halfLifeSeqs: number | undefined
+	embedding: ResolvedEmbeddingSettings
 }
 
 export interface ResolvedLedgerSettings {
@@ -114,6 +139,18 @@ const RECALL_DEFAULTS = Object.freeze({
 	maxBlockTokens: 1024,
 })
 
+const EMBEDDING_DEFAULTS: Readonly<ResolvedEmbeddingSettings> = Object.freeze({
+	enabled: false,
+	baseURL: '',
+	model: '',
+	apiKeyEnv: '',
+	apiKey: '',
+	dimensions: 0,
+	timeoutMs: 5000,
+	vectorWeight: 0.6,
+	rrfK: 60,
+})
+
 const LEDGER_DEFAULTS: Readonly<ResolvedLedgerSettings> = Object.freeze({
 	enabled: true,
 	path: '',
@@ -133,6 +170,16 @@ const BOOLEAN_FALSE = new Set(['0', 'false', 'no', 'off'])
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function finiteUnitInterval(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined
+}
+
+function nonNegativeInteger(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && Number.isInteger(value) && value >= 0
+		? value
+		: undefined
 }
 
 function finiteNonNegative(value: unknown): number | undefined {
@@ -201,12 +248,38 @@ export function parseEnv(env: Record<string, string | undefined> = {}): {
 		else warnings.push(`${found.name}: ignoring invalid boolean ${JSON.stringify(found.raw)}`)
 	}
 
-	const number = (key: keyof typeof ENV, path: string[], { positive = false } = {}): void => {
+	const number = (
+		key: keyof typeof ENV,
+		path: string[],
+		{ positive = false, integer = false, min, max, clamp = false }: {
+			positive?: boolean
+			integer?: boolean
+			min?: number
+			max?: number
+			/** When true, out-of-range finite values are clamped instead of rejected. */
+			clamp?: boolean
+		} = {},
+	): void => {
 		const found = read(key)
 		if (!found) return
 		const text = found.raw.trim()
 		const value = text === '' ? Number.NaN : Number(text)
-		if (!Number.isFinite(value) || (positive ? value <= 0 : value < 0)) {
+		const inRange = (v: number): boolean =>
+			Number.isFinite(v) &&
+			(!integer || Number.isInteger(v)) &&
+			(positive ? v > 0 : v >= (min ?? 0)) &&
+			(max === undefined || v <= max)
+
+		if (Number.isFinite(value) && clamp && (min !== undefined || max !== undefined)) {
+			const low = min ?? (positive ? Number.MIN_VALUE : 0)
+			const clamped = Math.min(max ?? Number.POSITIVE_INFINITY, Math.max(low, value))
+			if (inRange(clamped)) {
+				set(path, clamped)
+				return
+			}
+		}
+
+		if (!inRange(value)) {
 			warnings.push(`${found.name}: ignoring invalid number ${JSON.stringify(found.raw)}`)
 			return
 		}
@@ -222,6 +295,16 @@ export function parseEnv(env: Record<string, string | undefined> = {}): {
 			return
 		}
 		set(path, value)
+	}
+
+	/**
+	 * Secret value parser: accepts empty strings cleanly and NEVER echoes the raw
+	 * value into warnings or any diagnostic output.
+	 */
+	const secret = (key: keyof typeof ENV, path: string[]): void => {
+		const found = read(key)
+		if (!found) return
+		set(path, found.raw.trim())
 	}
 
 	string('preset', ['preset'])
@@ -246,6 +329,15 @@ export function parseEnv(env: Record<string, string | undefined> = {}): {
 	boolean('allowHeavySelfMerge', ['allowHeavySelfMerge'])
 	boolean('offloadEnabled', ['offload', 'enabled'])
 	number('offloadThreshold', ['offload', 'thresholdTokens'], { positive: true })
+	boolean('embeddingEnabled', ['recall', 'embedding', 'enabled'])
+	string('embeddingBaseURL', ['recall', 'embedding', 'baseURL'], { allowEmpty: true })
+	string('embeddingModel', ['recall', 'embedding', 'model'], { allowEmpty: true })
+	string('embeddingApiKeyEnv', ['recall', 'embedding', 'apiKeyEnv'], { allowEmpty: true })
+	secret('embeddingApiKey', ['recall', 'embedding', 'apiKey'])
+	number('embeddingDimensions', ['recall', 'embedding', 'dimensions'], { integer: true, min: 0 })
+	number('embeddingTimeoutMs', ['recall', 'embedding', 'timeoutMs'], { positive: true })
+	number('embeddingVectorWeight', ['recall', 'embedding', 'vectorWeight'], { min: 0, max: 1, clamp: true })
+	number('embeddingRrfK', ['recall', 'embedding', 'rrfK'], { positive: true })
 
 	return { config, warnings }
 }
@@ -307,6 +399,45 @@ function resolveOffload(merged: Record<string, unknown>): ResolvedOffloadSetting
 	}
 }
 
+/**
+ * Resolve the effective embedding API key from either an inline `apiKey` or
+ * the variable named by `apiKeyEnv`. Precedence: `apiKey` > `apiKeyEnv` > `''`.
+ * Never logs the raw secret.
+ */
+export function resolveEmbeddingApiKey(
+	embedding: Pick<ResolvedEmbeddingSettings, 'apiKey' | 'apiKeyEnv'>,
+	env: Record<string, string | undefined> = process.env,
+): string {
+	const inline = typeof embedding?.apiKey === 'string' ? embedding.apiKey.trim() : ''
+	if (inline !== '') return inline
+	const envName = typeof embedding?.apiKeyEnv === 'string' ? embedding.apiKeyEnv.trim() : ''
+	if (envName === '') return ''
+	const fromEnv = env?.[envName]
+	return typeof fromEnv === 'string' ? fromEnv.trim() : ''
+}
+
+function resolveEmbedding(merged: Record<string, unknown>): ResolvedEmbeddingSettings {
+	const recallSource = isPlainObject(merged.recall) ? merged.recall : {}
+	const source = isPlainObject(recallSource.embedding) ? recallSource.embedding : {}
+	const asString = (value: unknown, fallback: string): string =>
+		typeof value === 'string' ? value.trim() : fallback
+	return {
+		enabled: typeof source.enabled === 'boolean' ? source.enabled : EMBEDDING_DEFAULTS.enabled,
+		baseURL: asString(source.baseURL, EMBEDDING_DEFAULTS.baseURL),
+		model: asString(source.model, EMBEDDING_DEFAULTS.model),
+		apiKeyEnv: asString(source.apiKeyEnv, EMBEDDING_DEFAULTS.apiKeyEnv),
+		apiKey: asString(source.apiKey, EMBEDDING_DEFAULTS.apiKey),
+		dimensions: nonNegativeInteger(source.dimensions) ?? EMBEDDING_DEFAULTS.dimensions,
+		timeoutMs: finitePositive(source.timeoutMs) ?? EMBEDDING_DEFAULTS.timeoutMs,
+		vectorWeight:
+			finiteUnitInterval(source.vectorWeight) ??
+			(typeof source.vectorWeight === 'number' && Number.isFinite(source.vectorWeight)
+				? Math.min(1, Math.max(0, source.vectorWeight))
+				: EMBEDDING_DEFAULTS.vectorWeight),
+		rrfK: finitePositive(source.rrfK) ?? EMBEDDING_DEFAULTS.rrfK,
+	}
+}
+
 function resolveRecall(merged: Record<string, unknown>): ResolvedRecallSettings {
 	const source = isPlainObject(merged.recall) ? merged.recall : {}
 	return {
@@ -316,6 +447,7 @@ function resolveRecall(merged: Record<string, unknown>): ResolvedRecallSettings 
 		maxBlockTokens: finitePositive(source.maxBlockTokens) ?? RECALL_DEFAULTS.maxBlockTokens,
 		salienceWeight: finiteNonNegative(source.salienceWeight),
 		halfLifeSeqs: finitePositive(source.halfLifeSeqs),
+		embedding: resolveEmbedding(merged),
 	}
 }
 

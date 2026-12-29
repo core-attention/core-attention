@@ -280,6 +280,21 @@ export class AttentionOrchestrator {
 		return { text: renderHits(trimmed, hits), hits: hits.length }
 	}
 
+	/**
+	 * Await-aware counterpart to {@link searchHistory}, supporting asynchronous
+	 * retrievers (e.g. embedding-backed hybrid search).
+	 */
+	async searchHistoryAsync(
+		log: SessionLogPort,
+		query: string,
+		topK = this.settings.recall.topK,
+	): Promise<{ text: string; hits: number }> {
+		const trimmed = String(query ?? '').trim()
+		if (!trimmed) throw new Error('search_history requires a non-empty query')
+		const hits = await this.logIndex.searchAsync(log, trimmed, topK)
+		return { text: renderHits(trimmed, hits), hits: hits.length }
+	}
+
 	/** Canonical `read_history` execution over {@link SessionLogPort}. */
 	readHistory(
 		log: SessionLogPort,
@@ -334,7 +349,7 @@ export class AttentionOrchestrator {
 		this.syncUsage(host.log)
 
 		if (!observeOnly) {
-			if (this.settings.recall.enabled) this._injectRecallBlock(host)
+			if (this.settings.recall.enabled) await this._injectRecallBlock(host)
 			if (typeof host.pruneToolResults === 'function') {
 				try {
 					host.pruneToolResults()
@@ -546,12 +561,12 @@ export class AttentionOrchestrator {
 		return last
 	}
 
-	private _injectRecallBlock(host: HarnessHostPort): void {
+	private async _injectRecallBlock(host: HarnessHostPort): Promise<void> {
 		try {
 			const query = this._latestUserQuery(host.log)
 			if (!query) return
-			this.logIndex.ensure(host.log)
-			const hits = this.logIndex.search(host.log, query, this.settings.recall.injectTopK)
+			await this.logIndex.ensureAsync(host.log)
+			const hits = await this.logIndex.searchAsync(host.log, query, this.settings.recall.injectTopK)
 			const signature = recallSignature(hits)
 			if (!shouldWriteRecallBlock({ signature, current: this._recallSignatures.get(host.sessionId) })) return
 			const text = renderRecallBlock(hits, this.settings.recall.maxBlockTokens, estimateTokens)

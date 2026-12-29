@@ -100,13 +100,22 @@ export interface RetrieverMatch {
 
 /**
  * Pluggable per-session lexical or semantic retriever contract.
- * BM25 is the built-in default; local embedding retrievers implement the same interface.
+ * BM25 is the built-in default; embedding/HTTP retrievers may implement the
+ * same interface asynchronously by returning Promises from `add`/`search`.
  */
 export interface Retriever {
 	/** Add or replace a document by stable id. */
-	add(id: string, text: string): void
-	/** Score documents matching `query`. May return a `Map` or ranked match array. */
-	search(query: string, topK?: number): Map<string, number> | RetrieverMatch[]
+	add(id: string, text: string): void | Promise<void>
+	/**
+	 * Score documents matching `query`. May return a `Map` or ranked match
+	 * array, synchronously or as a Promise.
+	 */
+	search(
+		query: string,
+		topK?: number,
+	): Map<string, number> | RetrieverMatch[] | Promise<Map<string, number> | RetrieverMatch[]>
+	/** Optional lifecycle hook called when a session is disposed. */
+	dispose?(): void
 }
 
 /** Factory producing one isolated {@link Retriever} instance per session. */

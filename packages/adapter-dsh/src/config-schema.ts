@@ -54,6 +54,17 @@ export function configSchema(extra: Record<string, any> = {}): unknown {
 			maxBlockTokens: z.number(),
 			salienceWeight: z.number(),
 			halfLifeSeqs: z.number(),
+			embedding: z.object({
+				enabled: z.boolean(),
+				baseURL: z.string(),
+				model: z.string(),
+				apiKeyEnv: z.string(),
+				apiKey: z.string(),
+				dimensions: z.number(),
+				timeoutMs: z.number(),
+				vectorWeight: z.number(),
+				rrfK: z.number(),
+			}),
 		}),
 		ledger: z.object({
 			enabled: z.boolean(),

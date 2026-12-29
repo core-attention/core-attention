@@ -85,3 +85,122 @@ describe('@core-attention/dsh log translation', () => {
 		)
 	})
 })
+
+// ---------------------------------------------------------------------------
+// buildRetrieverFactory (harness-free, zero @deepseek-ai/* imports)
+// ---------------------------------------------------------------------------
+
+import { createServer } from 'node:http'
+import { resolveSettings } from '@core-attention/core'
+import { AttentionOrchestrator } from '@core-attention/runtime'
+import { buildRetrieverFactory } from '../dist/dsh-retriever.js'
+
+function makeCanonicalLog(id, events) {
+	return {
+		id,
+		get length() {
+			return events.length
+		},
+		eventAt(seq) {
+			return events[seq] ?? null
+		},
+	}
+}
+
+describe('@core-attention/dsh buildRetrieverFactory', () => {
+	it('returns pure BM25 when embedding is disabled', () => {
+		const settings = resolveSettings({ recall: { embedding: { enabled: false } } }, {})
+		const { retrieverFactory, mode } = buildRetrieverFactory(settings, {})
+		assert.equal(retrieverFactory, undefined)
+		assert.equal(mode, 'bm25')
+	})
+
+	it('warns and falls back to BM25 when enabled but baseURL or model is missing', () => {
+		const warnings = []
+		const missingUrl = resolveSettings(
+			{ recall: { embedding: { enabled: true, baseURL: '  ', model: 'bge-m3' } } },
+			{},
+		)
+		const r1 = buildRetrieverFactory(missingUrl, {}, (msg) => warnings.push(msg))
+		assert.equal(r1.retrieverFactory, undefined)
+		assert.equal(r1.mode, 'bm25')
+
+		const missingModel = resolveSettings(
+			{ recall: { embedding: { enabled: true, baseURL: 'http://127.0.0.1:11434/v1', model: '' } } },
+			{},
+		)
+		const r2 = buildRetrieverFactory(missingModel, {}, (msg) => warnings.push(msg))
+		assert.equal(r2.retrieverFactory, undefined)
+		assert.equal(r2.mode, 'bm25')
+
+		assert.equal(warnings.length, 2)
+		for (const warning of warnings) {
+			assert.match(warning, /baseURL or model is empty; falling back to BM25/)
+		}
+	})
+
+	it('wires a hybrid(bge-m3) retriever against a local /v1/embeddings server end-to-end', async () => {
+		const requests = []
+		const server = createServer((req, res) => {
+			let body = ''
+			req.on('data', (chunk) => {
+				body += chunk
+			})
+			req.on('end', () => {
+				const payload = JSON.parse(body)
+				requests.push({ url: req.url, auth: req.headers.authorization, payload })
+				const inputs = Array.isArray(payload.input) ? payload.input : [payload.input]
+				const data = inputs.map((text, index) => {
+					// Two concepts: "timeout/latency" and "auth/login".
+					const lowered = String(text).toLowerCase()
+					const timeout = ['timeout', 'latency', 'slow', 'delay'].filter((w) => lowered.includes(w)).length
+					const auth = ['auth', 'login', 'token', 'credential'].filter((w) => lowered.includes(w)).length
+					return { index, embedding: [timeout + 0.01, auth + 0.01] }
+				})
+				res.writeHead(200, { 'content-type': 'application/json' })
+				res.end(JSON.stringify({ data }))
+			})
+		})
+		await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+		const { port } = server.address()
+		try {
+			const settings = resolveSettings(
+				{
+					window: { work: 1000 },
+					recall: {
+						enabled: true,
+						embedding: {
+							enabled: true,
+							baseURL: `http://127.0.0.1:${port}/v1`,
+							model: 'bge-m3',
+						},
+					},
+				},
+				{},
+			)
+			const warnings = []
+			const { retrieverFactory, mode } = buildRetrieverFactory(settings, {}, (msg) => warnings.push(msg))
+			assert.equal(mode, 'hybrid(bge-m3)')
+			assert.equal(typeof retrieverFactory, 'function')
+
+			const orchestrator = new AttentionOrchestrator({ settings, retrieverFactory })
+			const log = makeCanonicalLog('sess-hybrid', [
+				{ seq: 0, kind: 'user/message', text: 'always use UTC timestamps' },
+				{ seq: 1, kind: 'tool/result', name: 'bash', text: 'database migration applied cleanly' },
+				{ seq: 2, kind: 'tool/result', name: 'bash', text: 'slow request latency spike 850ms' },
+			])
+
+			// Semantic query with no lexical overlap with the "latency" doc.
+			const res = await orchestrator.searchHistoryAsync(log, 'timeout delay', 3)
+			assert.ok(res.hits >= 1, 'hybrid retrieval returns at least one hit')
+			assert.ok(res.text.includes('850ms'), 'semantic match surfaces the latency doc')
+
+			assert.ok(requests.length >= 2, 'docs and query were embedded')
+			assert.ok(requests.every((r) => r.url === '/v1/embeddings'))
+			assert.ok(requests.every((r) => r.auth === undefined), 'keyless local server gets no authorization header')
+			assert.deepEqual(warnings, [], 'no fallback warnings on healthy server')
+		} finally {
+			await new Promise((resolve) => server.close(resolve))
+		}
+	})
+})
