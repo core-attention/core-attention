@@ -296,3 +296,27 @@ test('fuseReciprocalRank and dotProduct basics plus factory', () => {
 	assert.notEqual(r1, r2)
 	r1.dispose()
 })
+
+test('char-budgeted batching splits large docs without clipping input', async () => {
+	const { baseURL, requests } = await startServer(({ res, body }) => sendEmbeddings(res, body.input))
+	const retriever = new HybridRetriever({
+		embedding: { baseURL, model: 'm' },
+		batchSize: 8,
+		maxBatchChars: 1000,
+		maxInputChars: 16000,
+	})
+	retriever.add('big1', 'timeout ' + 'x'.repeat(1200))
+	retriever.add('big2', 'latency ' + 'y'.repeat(1200))
+	retriever.add('small1', 'retry backoff')
+	retriever.add('small2', 'auth token')
+
+	await retriever.search('timeout', 4)
+	// big1 (1208) -> batch 1 alone; big2 (1208) -> batch 2 alone; small1 + small2 -> batch 3 together; query -> req 4.
+	assert.equal(requests.length, 4)
+	assert.equal(requests[0].body.input.length, 1)
+	assert.equal(requests[0].body.input[0].length, 1208, 'large doc is not clipped below maxInputChars')
+	assert.equal(requests[1].body.input.length, 1)
+	assert.equal(requests[2].body.input.length, 2, 'small docs still pack into one batch')
+	assert.deepEqual(requests[3].body.input, ['timeout'])
+	retriever.dispose()
+})

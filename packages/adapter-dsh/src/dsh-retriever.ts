@@ -26,6 +26,13 @@ export interface ResolvedRetrieverFactory {
  *
  * Never echoes `apiKey` or resolved secrets; `mode` only includes the model name.
  */
+function parsePositiveIntEnv(env: Record<string, string | undefined>, key: string): number | undefined {
+	const raw = env?.[key]
+	if (raw === undefined || raw.trim() === '') return undefined
+	const parsed = Number(raw)
+	return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : undefined
+}
+
 export function buildRetrieverFactory(
 	settings: ResolvedSettings,
 	env: Record<string, string | undefined>,
@@ -41,10 +48,17 @@ export function buildRetrieverFactory(
 		return { retrieverFactory: undefined, mode: 'bm25' }
 	}
 
+	const batchSize = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_BATCH_SIZE')
+	const maxBatchChars = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_MAX_BATCH_CHARS')
+	const maxInputChars = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_MAX_INPUT_CHARS')
+
 	return {
 		retrieverFactory: createHybridRetrieverFactory({
 			embedding,
 			env,
+			...(batchSize !== undefined ? { batchSize } : {}),
+			...(maxBatchChars !== undefined ? { maxBatchChars } : {}),
+			...(maxInputChars !== undefined ? { maxInputChars } : {}),
 			onWarn,
 		}),
 		mode: `hybrid(${model})`,

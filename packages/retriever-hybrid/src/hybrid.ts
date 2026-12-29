@@ -14,7 +14,8 @@ import { DEFAULT_MAX_INPUT_CHARS, DEFAULT_TIMEOUT_MS, OpenAIEmbeddingClient } fr
 export const DEFAULT_VECTOR_WEIGHT = 0.6
 /** Default RRF smoothing constant. */
 export const DEFAULT_RRF_K = 60
-const DEFAULT_BATCH_SIZE = 16
+const DEFAULT_BATCH_SIZE = 8
+const DEFAULT_MAX_BATCH_CHARS = 24000
 const DEFAULT_MAX_CONSECUTIVE_FAILURES = 2
 const DEFAULT_COOLDOWN_MS = 30000
 
@@ -90,8 +91,10 @@ export interface HybridRetrieverOptions {
 	embedding: HybridEmbeddingSettings
 	/** Environment map used to resolve `apiKeyEnv`. Defaults to an empty map. */
 	env?: Record<string, string | undefined>
-	/** Documents per embedding batch. Defaults to 16. */
+	/** Documents per embedding batch. Defaults to 8. */
 	batchSize?: number
+	/** Soft character budget per embedding HTTP batch (always sends at least 1 doc). Defaults to 24000. */
+	maxBatchChars?: number
 	/** Consecutive failures before the circuit breaker opens. Defaults to 2. */
 	maxConsecutiveFailures?: number
 	/** Circuit-breaker cooldown window in milliseconds. Defaults to 30000. */
@@ -121,6 +124,8 @@ export class HybridRetriever implements Retriever {
 	private readonly abortController = new AbortController()
 	private readonly client: HybridEmbeddingClient | undefined
 	private readonly batchSize: number
+	private readonly maxBatchChars: number
+	private readonly maxInputChars: number
 	private readonly maxConsecutiveFailures: number
 	private readonly cooldownMs: number
 	private readonly vectorWeight: number
@@ -134,6 +139,8 @@ export class HybridRetriever implements Retriever {
 	constructor(options: HybridRetrieverOptions) {
 		const embedding = options.embedding ?? { baseURL: '', model: '' }
 		this.batchSize = positiveInt(options.batchSize, DEFAULT_BATCH_SIZE)
+		this.maxInputChars = positiveInt(options.maxInputChars, DEFAULT_MAX_INPUT_CHARS)
+		this.maxBatchChars = positiveInt(options.maxBatchChars, DEFAULT_MAX_BATCH_CHARS)
 		this.maxConsecutiveFailures = positiveInt(options.maxConsecutiveFailures, DEFAULT_MAX_CONSECUTIVE_FAILURES)
 		this.cooldownMs =
 			typeof options.cooldownMs === 'number' && Number.isFinite(options.cooldownMs) && options.cooldownMs >= 0
@@ -171,7 +178,7 @@ export class HybridRetriever implements Retriever {
 								apiKey,
 								dimensions: embedding.dimensions,
 								timeoutMs,
-								maxInputChars: options.maxInputChars ?? DEFAULT_MAX_INPUT_CHARS,
+								maxInputChars: this.maxInputChars,
 							})
 						: undefined
 			} catch {
@@ -228,8 +235,18 @@ export class HybridRetriever implements Retriever {
 	private async flushPending(signal: AbortSignal): Promise<void> {
 		if (this.pending.size === 0 || this.client === undefined) return
 		const entries = [...this.pending.entries()]
-		for (let offset = 0; offset < entries.length; offset += this.batchSize) {
-			const chunk = entries.slice(offset, offset + this.batchSize)
+		let offset = 0
+		while (offset < entries.length) {
+			const chunk: Array<[string, string]> = []
+			let batchChars = 0
+			while (offset < entries.length && chunk.length < this.batchSize) {
+				const entry = entries[offset]
+				const docChars = Math.min(entry[1].length, this.maxInputChars)
+				if (chunk.length > 0 && batchChars + docChars > this.maxBatchChars) break
+				chunk.push(entry)
+				batchChars += docChars
+				offset += 1
+			}
 			const texts = chunk.map(([, text]) => text)
 			const vectors = await this.client.embed(texts, signal)
 			if (vectors.length !== chunk.length) {
