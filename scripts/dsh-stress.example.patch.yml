@@ -1,0 +1,56 @@
+# Example tight-window DSH verification overlay for @core-attention/dsh.
+# Copy to `scripts/dsh-stress.local.patch.yml` (gitignored) and fill in your provider/model.
+- id: credentials
+  disabled: false
+
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: your-provider
+    model: your-model
+
+# Disable host tool-result-pruner when testing @core-attention/dsh ingress offload directly.
+- id: tool-result-pruner
+  disabled: true
+
+- id: core-attention-compaction
+  config:
+    window:
+      coreMemory: 1024
+      heavy: 1536
+      mid: 1536
+      light: 0
+      work: 3072
+    triggerRatio: 1
+    growthFloorTokens: 400
+    minStepsBetweenTransitions: 1
+    maxTransitionsPerCall: 2
+    maxTransitionsPerTurn: 6
+    minShrinkRatio: 0.05
+    minViableShadowTokens: 300
+    mergeFloorTokens: 1200
+    auto: true
+    localFold: true
+    preset: fusion
+    observeOnly: false
+    guards:
+      minPrefixTokens: 0
+      retainTailTokens: 400
+      stopLineTokens: 16384
+    offload:
+      enabled: true
+      thresholdTokens: 1200
+      errorThresholdTokens: 800
+      hardCharLimit: 200000
+    sessionScope: all
+    disabledWorkspaces: []
+    recall:
+      enabled: true
+      topK: 8
+      injectTopK: 3
+      maxBlockTokens: 512
+    ledger:
+      enabled: true
+    storage:
+      maxBytes: 16777216
+      rotateKeep: 3

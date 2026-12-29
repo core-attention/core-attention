@@ -1,0 +1,31 @@
+{
+  "name": "core-attention-monorepo",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Core Attention — progressive-forgetting attention budget management for AI agent harnesses",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/core-attention/core-attention.git"
+  },
+  "type": "module",
+  "packageManager": "pnpm@10.32.1",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b --noEmit",
+    "clean": "tsc -b --clean",
+    "test": "pnpm -r run test",
+    "test:core": "pnpm --filter @core-attention/core test",
+    "test:runtime": "pnpm --filter @core-attention/runtime test",
+    "test:dsh": "pnpm --filter @core-attention/dsh test",
+    "test:conformance": "pnpm --filter @core-attention/conformance test",
+    "check": "pnpm build && pnpm test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "typescript": "^5.8.3"
+  }
+}

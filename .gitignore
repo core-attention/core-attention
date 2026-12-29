@@ -1,0 +1,11 @@
+node_modules/
+dist/
+*.tsbuildinfo
+.DS_Store
+coverage/
+*.log
+*.jsonl
+*.jsonl.*
+.env
+.env.*
+*.local.patch.yml

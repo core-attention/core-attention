@@ -1,0 +1,29 @@
+{
+  "name": "@core-attention/core",
+  "version": "0.1.0",
+  "description": "Pure progressive-forgetting policy engine, convergence state machine, safety guards, and canonical SPI types for Core Attention.",
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/core-attention/core-attention.git",
+    "directory": "packages/core"
+  },
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "test": "node --test \"tests/*.test.mjs\""
+  }
+}

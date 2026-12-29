@@ -1,0 +1,42 @@
+# @core-attention/dsh — DeepSeek Harness bundle patch layer.
+#
+# Replaces the single-owner `ctx.compaction` service by disabling `compaction-basic`
+# before inserting `@core-attention/dsh`. Users can override any config key in their
+# profile's `cordis.patch.yml` or via `--patch` / `CORE_ATTENTION_*` env vars.
+- id: compaction-basic
+  disabled: true
+
+- insert:
+    - id: core-attention-compaction
+      name: '@core-attention/dsh'
+      config:
+        window:
+          coreMemory: 8192
+          heavy: 8192
+          mid: 8192
+          light: 0
+          work: 65536
+        auto: true
+        localFold: true
+        preset: fusion
+        observeOnly: false
+        guards:
+          minPrefixTokens: 0
+          retainTailTokens: 8192
+          stopLineTokens: 131072
+        offload:
+          enabled: true
+          thresholdTokens: 12000
+          errorThresholdTokens: 8000
+          hardCharLimit: 200000
+        sessionScope: subagent
+        disabledWorkspaces: []
+        recall:
+          enabled: true
+          topK: 8
+          injectTopK: 3
+        ledger:
+          enabled: true
+        storage:
+          maxBytes: 16777216
+          rotateKeep: 3

@@ -1,0 +1,603 @@
+/**
+ * Unit tests for centralized settings resolution (`lib/core/settings.js`).
+ *
+ * The module is Harness-free and pure, so every case runs with plain
+ * `node --test` by injecting a synthetic environment object. The pins here
+ * cover the precedence contract (explicit config > env > preset > default),
+ * the built-in defaults the engine previously read inline, invalid-value
+ * handling, budget reconciliation, and input immutability.
+ */
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { resolvePlan, windowCap } from '../dist/index.js'
+import {
+	DEFAULT_PRESET,
+	ENV,
+	PRESETS,
+	parseEnv,
+	resolveBudget,
+	resolveSettings,
+} from '../dist/index.js'
+
+const DEFAULT_CAP = 172032 // 8192 + 65536 + 32768 + 0 + 65536
+const TIGHT_CAP = 139264 // tight preset replaces work 65536 with 32768
+
+// ------------------------------------------------------------------ defaults
+
+test('defaults reproduce the shipped plugin behavior', () => {
+	const settings = resolveSettings({}, {})
+	const expectedPlan = resolvePlan({})
+
+	assert.equal(settings.preset, 'fusion')
+	assert.equal(settings.observeOnly, false)
+	for (const [key, value] of Object.entries(expectedPlan)) {
+		assert.equal(settings.plan[key], value, `plan.${key} matches resolvePlan({})`)
+	}
+	assert.deepEqual(settings.plan.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(settings.plan.offload, { enabled: false, thresholdTokens: 12000 })
+	assert.deepEqual(settings.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(settings.offload, {
+		enabled: false,
+		thresholdTokens: 12000,
+		errorThresholdTokens: 8000,
+		hardCharLimit: 200000,
+	})
+	assert.deepEqual(settings.recall, {
+		enabled: true,
+		topK: 8,
+		injectTopK: 3,
+		maxBlockTokens: 1024,
+		salienceWeight: undefined,
+		halfLifeSeqs: undefined,
+	})
+	assert.deepEqual(settings.ledger, { enabled: true, path: '', maxBytes: 0, rotateKeep: 3 })
+	assert.equal(settings.sessionScope, 'subagent')
+	assert.deepEqual(settings.disabledWorkspaces, [])
+	assert.deepEqual(settings.budget, {
+		maxTokens: DEFAULT_CAP,
+		headroomTokens: DEFAULT_CAP,
+		thresholdRatio: undefined,
+		explicit: { maxTokens: false, headroomTokens: false, thresholdRatio: false },
+	})
+	assert.equal(settings.budgetReconciled, true)
+	assert.deepEqual(settings.warnings, [])
+})
+
+test('exported constants are frozen and named as documented', () => {
+	assert.equal(DEFAULT_PRESET, 'fusion')
+	assert.ok(Object.isFrozen(PRESETS))
+	assert.ok(Object.isFrozen(PRESETS.fusion))
+	assert.ok(Object.isFrozen(PRESETS.observe))
+	assert.ok(Object.isFrozen(PRESETS.tight))
+	assert.ok(Object.isFrozen(PRESETS.tight.window))
+	assert.ok(Object.isFrozen(ENV))
+	assert.deepEqual(PRESETS.observe, { observeOnly: true })
+	assert.deepEqual(PRESETS.tight, { window: { work: 32768 } })
+	for (const name of Object.values(ENV)) assert.equal(typeof name, 'string')
+	assert.equal(ENV.preset, 'CORE_ATTENTION_PRESET')
+	assert.equal(ENV.offloadThreshold, 'CORE_ATTENTION_OFFLOAD_THRESHOLD')
+})
+
+// --------------------------------------------------------------- precedence
+
+test('explicit config wins over environment', () => {
+	const settings = resolveSettings(
+		{ window: { work: 12345 }, recall: { topK: 12 }, observeOnly: true, sessionScope: 'all' },
+		{
+			CORE_ATTENTION_WORK: '9999',
+			CORE_ATTENTION_RECALL_TOP_K: '5',
+			CORE_ATTENTION_OBSERVE_ONLY: 'false',
+			CORE_ATTENTION_SESSION_SCOPE: 'subagent',
+		},
+	)
+	assert.equal(settings.plan.work, 12345)
+	assert.equal(settings.recall.topK, 12)
+	assert.equal(settings.observeOnly, true)
+	assert.equal(settings.sessionScope, 'all')
+	assert.deepEqual(settings.warnings, [])
+})
+
+test('environment wins over preset', () => {
+	const observe = resolveSettings({ preset: 'observe' }, { CORE_ATTENTION_OBSERVE_ONLY: 'false' })
+	assert.equal(observe.preset, 'observe')
+	assert.equal(observe.observeOnly, false)
+
+	const tight = resolveSettings({ preset: 'tight' }, { CORE_ATTENTION_WORK: '80000' })
+	assert.equal(tight.plan.work, 80000, 'env work overrides the tight preset work')
+
+	const chosen = resolveSettings({ preset: 'tight' }, { CORE_ATTENTION_PRESET: 'observe' })
+	assert.equal(chosen.preset, 'tight', 'explicit preset wins over env preset')
+	assert.equal(chosen.observeOnly, false)
+})
+
+test('preset observe sets observeOnly; explicit false still wins', () => {
+	assert.equal(resolveSettings({ preset: 'observe' }, {}).observeOnly, true)
+	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, {}).observeOnly, false)
+	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, { CORE_ATTENTION_OBSERVE_ONLY: 'true' }).observeOnly, false)
+	assert.equal(resolveSettings({}, { CORE_ATTENTION_PRESET: 'observe' }).observeOnly, true)
+})
+
+test('preset tight shrinks work while keeping other plan fields', () => {
+	const settings = resolveSettings({ preset: 'tight' }, {})
+	assert.equal(settings.preset, 'tight')
+	assert.equal(settings.plan.work, 32768)
+	assert.equal(settings.plan.mid, 32768)
+	assert.equal(settings.plan.heavy, 65536)
+	assert.equal(settings.plan.coreMemory, 8192)
+	assert.equal(windowCap(settings.plan), TIGHT_CAP)
+	assert.equal(settings.budget.maxTokens, TIGHT_CAP)
+	assert.equal(settings.budget.headroomTokens, TIGHT_CAP)
+	assert.equal(settings.budgetReconciled, true)
+})
+
+test('deep merge keeps explicit nested fields and fills only missing ones', () => {
+	// Preset supplies window.work; explicit supplies window.heavy.
+	const presetPlusPartial = resolveSettings({ preset: 'tight', window: { heavy: 9000 } }, {})
+	assert.equal(presetPlusPartial.plan.work, 32768)
+	assert.equal(presetPlusPartial.plan.heavy, 9000)
+	assert.equal(presetPlusPartial.plan.mid, 32768)
+
+	// Different nesting levels across layers: env fills recall.enabled,
+	// explicit fills recall.topK, defaults supply the rest.
+	const recall = resolveSettings(
+		{ recall: { topK: 4 } },
+		{ CORE_ATTENTION_RECALL_ENABLED: 'false' },
+	)
+	assert.equal(recall.recall.enabled, false)
+	assert.equal(recall.recall.topK, 4)
+	assert.equal(recall.recall.injectTopK, 3)
+
+	// Ledger and storage merge independently.
+	const ledger = resolveSettings(
+		{ ledger: { path: '/tmp/x.jsonl' }, storage: { rotateKeep: 9 } },
+		{ CORE_ATTENTION_LEDGER_ENABLED: 'false', CORE_ATTENTION_STORAGE_MAX_BYTES: '2048' },
+	)
+	assert.equal(ledger.ledger.enabled, false)
+	assert.equal(ledger.ledger.path, '/tmp/x.jsonl')
+	assert.equal(ledger.ledger.maxBytes, 2048)
+	assert.equal(ledger.ledger.rotateKeep, 9)
+})
+
+test('unknown preset falls back to fusion with a warning', () => {
+	const fromConfig = resolveSettings({ preset: 'nope' }, {})
+	assert.equal(fromConfig.preset, 'fusion')
+	assert.ok(fromConfig.warnings.some((warning) => warning.includes('nope') && warning.includes('preset')))
+
+	const fromEnv = resolveSettings({}, { CORE_ATTENTION_PRESET: 'turbo' })
+	assert.equal(fromEnv.preset, 'fusion')
+	assert.ok(fromEnv.warnings.some((warning) => warning.includes('turbo')))
+	assert.equal(fromEnv.plan.work, 65536)
+})
+
+// -------------------------------------------------------------- env parsing
+
+test('parseEnv parses booleans case-insensitively', () => {
+	for (const raw of ['1', 'true', 'TRUE', 'yes', 'Yes', 'on', 'ON']) {
+		const parsed = parseEnv({ CORE_ATTENTION_OBSERVE_ONLY: raw })
+		assert.equal(parsed.config.observeOnly, true, `${raw} -> true`)
+		assert.deepEqual(parsed.warnings, [])
+	}
+	for (const raw of ['0', 'false', 'FALSE', 'no', 'No', 'off', 'OFF']) {
+		const parsed = parseEnv({ CORE_ATTENTION_RECALL_ENABLED: raw })
+		assert.equal(parsed.config.recall.enabled, false, `${raw} -> false`)
+		assert.deepEqual(parsed.warnings, [])
+	}
+	// Surrounding whitespace is trimmed.
+	assert.equal(parseEnv({ CORE_ATTENTION_AUTO: '  yes  ' }).config.auto, true)
+
+	const invalid = parseEnv({ CORE_ATTENTION_OBSERVE_ONLY: 'maybe' })
+	assert.equal(invalid.config.observeOnly, undefined)
+	assert.equal(invalid.warnings.length, 1)
+	assert.ok(invalid.warnings[0].includes('CORE_ATTENTION_OBSERVE_ONLY'))
+})
+
+test('parseEnv parses numbers, trims strings, and rejects invalid values', () => {
+	const valid = parseEnv({
+		CORE_ATTENTION_WORK: ' 4096 ',
+		CORE_ATTENTION_HEAVY: '65536',
+		CORE_ATTENTION_RECALL_TOP_K: '3',
+		CORE_ATTENTION_LEDGER_PATH: '  /tmp/core-attention.jsonl  ',
+		CORE_ATTENTION_SESSION_SCOPE: ' all ',
+		CORE_ATTENTION_PRESET: ' tight ',
+	})
+	assert.deepEqual(valid.warnings, [])
+	assert.deepEqual(valid.config, {
+		preset: 'tight',
+		sessionScope: 'all',
+		window: { work: 4096, heavy: 65536 },
+		recall: { topK: 3 },
+		ledger: { path: '/tmp/core-attention.jsonl' },
+	})
+
+	for (const raw of ['abc', '', 'NaN', 'Infinity', '-1', '-0.5']) {
+		const parsed = parseEnv({ CORE_ATTENTION_WORK: raw })
+		assert.equal(parsed.config.window, undefined, `${JSON.stringify(raw)} is ignored`)
+		assert.equal(parsed.warnings.length, 1, `${JSON.stringify(raw)} warns`)
+	}
+
+	// Positive-only variables reject 0.
+	for (const name of [ENV.recallTopK, ENV.offloadThreshold]) {
+		const parsed = parseEnv({ [name]: '0' })
+		assert.equal(parsed.warnings.length, 1)
+	}
+	// Zero is valid for non-negative budgets/guards.
+	const zero = parseEnv({
+		CORE_ATTENTION_WORK: '0',
+		CORE_ATTENTION_GUARDS_MIN_PREFIX: '0',
+		CORE_ATTENTION_STORAGE_MAX_BYTES: '0',
+	})
+	assert.deepEqual(zero.warnings, [])
+	assert.equal(zero.config.window.work, 0)
+	assert.equal(zero.config.guards.minPrefixTokens, 0)
+	assert.equal(zero.config.storage.maxBytes, 0)
+
+	// An empty ledger path is valid (memory-only).
+	const emptyPath = parseEnv({ CORE_ATTENTION_LEDGER_PATH: '' })
+	assert.deepEqual(emptyPath.warnings, [])
+	assert.equal(emptyPath.config.ledger.path, '')
+
+	// Empty preset/sessionScope strings are ignored with a warning.
+	for (const name of [ENV.preset, ENV.sessionScope]) {
+		const parsed = parseEnv({ [name]: '   ' })
+		assert.equal(parsed.warnings.length, 1)
+	}
+})
+
+test('invalid env values are ignored without poisoning defaults', () => {
+	const settings = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_WORK: 'abc',
+			CORE_ATTENTION_RECALL_ENABLED: 'maybe',
+			CORE_ATTENTION_RECALL_TOP_K: '-2',
+			CORE_ATTENTION_HEAVY: '50000',
+		},
+	)
+	assert.equal(settings.plan.work, 65536, 'invalid work falls back to default')
+	assert.equal(settings.plan.heavy, 50000, 'valid sibling env still applies')
+	assert.equal(settings.recall.enabled, true)
+	assert.equal(settings.recall.topK, 8)
+	assert.equal(settings.warnings.length, 3)
+	assert.ok(settings.warnings.some((warning) => warning.includes('CORE_ATTENTION_WORK')))
+	assert.ok(settings.warnings.some((warning) => warning.includes('CORE_ATTENTION_RECALL_ENABLED')))
+	assert.ok(settings.warnings.some((warning) => warning.includes('CORE_ATTENTION_RECALL_TOP_K')))
+})
+
+// ------------------------------------------------------------------ budget
+
+test('budget reconciles derived and explicit values', () => {
+	const derived = resolveSettings({}, {})
+	assert.equal(derived.budget.maxTokens, DEFAULT_CAP)
+	assert.equal(derived.budget.headroomTokens, DEFAULT_CAP)
+	assert.equal(derived.budget.thresholdRatio, undefined)
+	assert.equal(derived.budget.explicit.thresholdRatio, false)
+	assert.equal(derived.budgetReconciled, true)
+
+	const maxOnly = resolveSettings({ maxTokens: 50000 }, {})
+	assert.equal(maxOnly.budget.maxTokens, 50000)
+	assert.equal(maxOnly.budget.headroomTokens, DEFAULT_CAP)
+	assert.deepEqual(maxOnly.budget.explicit, { maxTokens: true, headroomTokens: false, thresholdRatio: false })
+	assert.equal(maxOnly.budgetReconciled, false, 'one layer explicitly disagrees with the other')
+
+	const bothSame = resolveSettings({ maxTokens: 50000, headroomTokens: 50000 }, {})
+	assert.equal(bothSame.budget.maxTokens, 50000)
+	assert.equal(bothSame.budget.headroomTokens, 50000)
+	assert.deepEqual(bothSame.budget.explicit, { maxTokens: true, headroomTokens: true, thresholdRatio: false })
+	assert.equal(bothSame.budgetReconciled, true)
+
+	const ratio = resolveSettings({ thresholdRatio: 0.8 }, {})
+	assert.equal(ratio.budget.thresholdRatio, 0.8)
+	assert.equal(ratio.budget.explicit.thresholdRatio, true)
+	assert.equal(ratio.budget.maxTokens, DEFAULT_CAP)
+	assert.equal(ratio.budgetReconciled, true)
+
+	// Explicit value equal to the plan cap still counts as reconciled and explicit.
+	const equalToCap = resolveSettings({ maxTokens: DEFAULT_CAP }, {})
+	assert.equal(equalToCap.budget.maxTokens, DEFAULT_CAP)
+	assert.equal(equalToCap.budget.explicit.maxTokens, true)
+	assert.equal(equalToCap.budgetReconciled, true)
+})
+
+test('invalid explicit budget values fall back to the derived cap', () => {
+	const settings = resolveSettings(
+		{ maxTokens: 0, headroomTokens: -5, thresholdRatio: 'wide' },
+		{},
+	)
+	assert.equal(settings.budget.maxTokens, DEFAULT_CAP)
+	assert.equal(settings.budget.headroomTokens, DEFAULT_CAP)
+	assert.equal(settings.budget.thresholdRatio, undefined)
+	assert.deepEqual(settings.budget.explicit, { maxTokens: false, headroomTokens: false, thresholdRatio: false })
+	assert.equal(settings.budgetReconciled, true)
+
+	const nan = resolveSettings({ maxTokens: Number.NaN, headroomTokens: Number.POSITIVE_INFINITY }, {})
+	assert.equal(nan.budget.maxTokens, DEFAULT_CAP)
+	assert.equal(nan.budget.headroomTokens, DEFAULT_CAP)
+})
+
+test('resolveBudget is pure over an arbitrary plan and config', () => {
+	const plan = resolvePlan({ window: { work: 1000 } })
+	const cap = windowCap(plan)
+	assert.deepEqual(resolveBudget(plan), {
+		maxTokens: cap,
+		headroomTokens: cap,
+		thresholdRatio: undefined,
+		explicit: { maxTokens: false, headroomTokens: false, thresholdRatio: false },
+	})
+	assert.deepEqual(resolveBudget(plan, { maxTokens: 50, headroomTokens: 60, thresholdRatio: 0.5 }), {
+		maxTokens: 50,
+		headroomTokens: 60,
+		thresholdRatio: 0.5,
+		explicit: { maxTokens: true, headroomTokens: true, thresholdRatio: true },
+	})
+})
+
+// ------------------------------------------------------------ session scope
+
+test('sessionScope is validated with subagent as the fallback', () => {
+	assert.equal(resolveSettings({}, {}).sessionScope, 'subagent')
+	assert.equal(resolveSettings({ sessionScope: 'all' }, {}).sessionScope, 'all')
+	assert.equal(resolveSettings({}, { CORE_ATTENTION_SESSION_SCOPE: 'all' }).sessionScope, 'all')
+
+	const invalidConfig = resolveSettings({ sessionScope: 'every' }, {})
+	assert.equal(invalidConfig.sessionScope, 'subagent')
+	assert.ok(invalidConfig.warnings.some((warning) => warning.includes('sessionScope') && warning.includes('every')))
+
+	const invalidEnv = resolveSettings({}, { CORE_ATTENTION_SESSION_SCOPE: 'bogus' })
+	assert.equal(invalidEnv.sessionScope, 'subagent')
+	assert.ok(invalidEnv.warnings.some((warning) => warning.includes('sessionScope') && warning.includes('bogus')))
+})
+
+// --------------------------------------------------------- recall & ledger
+
+test('recall settings map from config and env with defaults for invalid fields', () => {
+	const full = resolveSettings(
+		{
+			recall: {
+				enabled: false,
+				topK: 5,
+				injectTopK: 2,
+				maxBlockTokens: 512,
+				salienceWeight: 0,
+				halfLifeSeqs: 256,
+			},
+		},
+		{},
+	)
+	assert.deepEqual(full.recall, {
+		enabled: false,
+		topK: 5,
+		injectTopK: 2,
+		maxBlockTokens: 512,
+		salienceWeight: 0,
+		halfLifeSeqs: 256,
+	})
+
+	const invalid = resolveSettings(
+		{
+			recall: {
+				enabled: 'no',
+				topK: 0,
+				injectTopK: -1,
+				maxBlockTokens: Number.NaN,
+				salienceWeight: -2,
+				halfLifeSeqs: 0,
+			},
+		},
+		{},
+	)
+	assert.deepEqual(invalid.recall, {
+		enabled: true,
+		topK: 8,
+		injectTopK: 3,
+		maxBlockTokens: 1024,
+		salienceWeight: undefined,
+		halfLifeSeqs: undefined,
+	})
+
+	const fromEnv = resolveSettings(
+		{},
+		{ CORE_ATTENTION_RECALL_ENABLED: 'false', CORE_ATTENTION_RECALL_TOP_K: '5' },
+	)
+	assert.equal(fromEnv.recall.enabled, false)
+	assert.equal(fromEnv.recall.topK, 5)
+
+	const explicit = resolveSettings({ recall: { topK: 11 } }, { CORE_ATTENTION_RECALL_TOP_K: '5' })
+	assert.equal(explicit.recall.topK, 11)
+})
+
+test('ledger settings map from config, storage fallback, and env', () => {
+	const full = resolveSettings(
+		{
+			ledger: { enabled: false, path: '/tmp/ledger.jsonl', maxBytes: 2048, rotateKeep: 5 },
+		},
+		{},
+	)
+	assert.deepEqual(full.ledger, {
+		enabled: false,
+		path: '/tmp/ledger.jsonl',
+		maxBytes: 2048,
+		rotateKeep: 5,
+	})
+
+	const storage = resolveSettings({ storage: { maxBytes: 1024, rotateKeep: 7 } }, {})
+	assert.equal(storage.ledger.maxBytes, 1024)
+	assert.equal(storage.ledger.rotateKeep, 7)
+	assert.equal(storage.ledger.enabled, true)
+
+	const ledgerWins = resolveSettings(
+		{ ledger: { maxBytes: 100, rotateKeep: 2 }, storage: { maxBytes: 1024, rotateKeep: 7 } },
+		{},
+	)
+	assert.equal(ledgerWins.ledger.maxBytes, 100)
+	assert.equal(ledgerWins.ledger.rotateKeep, 2)
+
+	const env = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_LEDGER_ENABLED: 'false',
+			CORE_ATTENTION_LEDGER_PATH: '/tmp/env.jsonl',
+			CORE_ATTENTION_STORAGE_MAX_BYTES: '4096',
+		},
+	)
+	assert.equal(env.ledger.enabled, false)
+	assert.equal(env.ledger.path, '/tmp/env.jsonl')
+	assert.equal(env.ledger.maxBytes, 4096)
+	assert.equal(env.ledger.rotateKeep, 3)
+
+	const configBeatsEnv = resolveSettings(
+		{ storage: { maxBytes: 200 } },
+		{ CORE_ATTENTION_STORAGE_MAX_BYTES: '4096' },
+	)
+	assert.equal(configBeatsEnv.ledger.maxBytes, 200)
+
+	const invalid = resolveSettings({ ledger: { path: 42, maxBytes: -1, rotateKeep: -2 } }, {})
+	assert.equal(invalid.ledger.path, '')
+	assert.equal(invalid.ledger.maxBytes, 0)
+	assert.equal(invalid.ledger.rotateKeep, 3)
+})
+
+// ----------------------------------------------------------- guards & offload
+
+test('guards resolve from config and env with 0 defaults', () => {
+	const config = resolveSettings(
+		{ guards: { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 150000 } },
+		{ CORE_ATTENTION_GUARDS_MIN_PREFIX: '111' },
+	)
+	assert.deepEqual(config.guards, { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 150000 })
+	assert.deepEqual(config.plan.guards, config.guards)
+
+	const env = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_GUARDS_MIN_PREFIX: '100',
+			CORE_ATTENTION_GUARDS_RETAIN_TAIL: '200',
+			CORE_ATTENTION_GUARDS_STOP_LINE: '300000',
+		},
+	)
+	assert.deepEqual(env.guards, { minPrefixTokens: 100, retainTailTokens: 200, stopLineTokens: 300000 })
+	assert.deepEqual(env.plan.guards, env.guards)
+
+	const invalid = resolveSettings(
+		{ guards: { minPrefixTokens: -1, retainTailTokens: Number.NaN } },
+		{ CORE_ATTENTION_GUARDS_STOP_LINE: 'oops' },
+	)
+	assert.deepEqual(invalid.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.ok(invalid.warnings.some((warning) => warning.includes('CORE_ATTENTION_GUARDS_STOP_LINE')))
+})
+
+test('offload resolves from config and env with offload.js defaults', () => {
+	const config = resolveSettings(
+		{
+			offload: {
+				enabled: true,
+				thresholdTokens: 5000,
+				errorThresholdTokens: 3000,
+				hardCharLimit: 100000,
+			},
+		},
+		{ CORE_ATTENTION_OFFLOAD_THRESHOLD: '7777' },
+	)
+	assert.deepEqual(config.offload, {
+		enabled: true,
+		thresholdTokens: 5000,
+		errorThresholdTokens: 3000,
+		hardCharLimit: 100000,
+	})
+	assert.deepEqual(config.plan.offload, { enabled: true, thresholdTokens: 5000 })
+
+	const env = resolveSettings(
+		{},
+		{ CORE_ATTENTION_OFFLOAD_ENABLED: 'true', CORE_ATTENTION_OFFLOAD_THRESHOLD: '7000' },
+	)
+	assert.equal(env.offload.enabled, true)
+	assert.equal(env.offload.thresholdTokens, 7000)
+	assert.deepEqual(env.plan.offload, { enabled: true, thresholdTokens: 7000 })
+
+	const explicit = resolveSettings(
+		{ offload: { enabled: false, thresholdTokens: 9999 } },
+		{ CORE_ATTENTION_OFFLOAD_ENABLED: 'true', CORE_ATTENTION_OFFLOAD_THRESHOLD: '7000' },
+	)
+	assert.equal(explicit.offload.enabled, false)
+	assert.equal(explicit.offload.thresholdTokens, 9999)
+
+	const invalid = resolveSettings(
+		{
+			offload: {
+				enabled: 'yes',
+				thresholdTokens: 0,
+				errorThresholdTokens: -5,
+				hardCharLimit: Number.NaN,
+			},
+		},
+		{ CORE_ATTENTION_OFFLOAD_THRESHOLD: '0' },
+	)
+	assert.deepEqual(invalid.offload, {
+		enabled: false,
+		thresholdTokens: 12000,
+		errorThresholdTokens: 8000,
+		hardCharLimit: 200000,
+	})
+	assert.ok(invalid.warnings.some((warning) => warning.includes('CORE_ATTENTION_OFFLOAD_THRESHOLD')))
+})
+
+// -------------------------------------------------------- plan auto/localFold
+
+test('auto and localFold reach the plan from config and env', () => {
+	assert.equal(resolveSettings({}, {}).plan.auto, true)
+	assert.equal(resolveSettings({}, {}).plan.localFold, true)
+	assert.equal(resolveSettings({ auto: false }, {}).plan.auto, false)
+	assert.equal(resolveSettings({}, { CORE_ATTENTION_AUTO: 'false' }).plan.auto, false)
+	assert.equal(resolveSettings({ auto: true }, { CORE_ATTENTION_AUTO: 'false' }).plan.auto, true)
+	assert.equal(resolveSettings({}, { CORE_ATTENTION_LOCAL_FOLD: 'off' }).plan.localFold, false)
+	assert.equal(resolveSettings({ localFold: true }, { CORE_ATTENTION_LOCAL_FOLD: 'off' }).plan.localFold, true)
+})
+
+// ------------------------------------------------------------ immutability
+
+test('resolveSettings never mutates its inputs and detaches its output', () => {
+	const config = {
+		preset: 'tight',
+		window: { work: 40000, heavy: 9000 },
+		recall: { enabled: true, topK: 4 },
+		ledger: { path: '/tmp/a.jsonl', maxBytes: 100 },
+		storage: { rotateKeep: 5 },
+		guards: { minPrefixTokens: 100 },
+		offload: { enabled: true, thresholdTokens: 6000 },
+		disabledWorkspaces: ['/tmp/off'],
+		maxTokens: 50000,
+	}
+	const env = {
+		CORE_ATTENTION_HEAVY: '7000',
+		CORE_ATTENTION_RECALL_TOP_K: '6',
+		CORE_ATTENTION_GUARDS_RETAIN_TAIL: '200',
+		CORE_ATTENTION_OFFLOAD_THRESHOLD: '8000',
+	}
+	const configSnapshot = structuredClone(config)
+	const envSnapshot = structuredClone(env)
+
+	const settings = resolveSettings(config, env)
+	assert.deepEqual(config, configSnapshot, 'config snapshot unchanged')
+	assert.deepEqual(env, envSnapshot, 'env snapshot unchanged')
+
+	// Output nested structures are fresh objects, not aliases of config.
+	assert.notEqual(settings.disabledWorkspaces, config.disabledWorkspaces)
+	assert.notEqual(settings.guards, config.guards)
+	assert.notEqual(settings.ledger, config.ledger)
+	assert.notEqual(settings.plan.guards, settings.guards)
+	assert.notEqual(settings.plan.offload, settings.offload)
+
+	// Mutating every output branch must not leak back into inputs or presets.
+	settings.plan.work = 1
+	settings.plan.guards.minPrefixTokens = 99
+	settings.plan.offload.enabled = false
+	settings.guards.minPrefixTokens = 88
+	settings.offload.enabled = false
+	settings.recall.topK = 77
+	settings.ledger.path = '/mutated'
+	settings.disabledWorkspaces.push('/mutated')
+	settings.budget.maxTokens = 1
+	settings.budget.explicit.maxTokens = false
+	assert.deepEqual(config, configSnapshot)
+	assert.equal(PRESETS.tight.window.work, 32768, 'preset constant not mutated by resolution')
+})
