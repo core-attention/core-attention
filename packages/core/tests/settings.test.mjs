@@ -34,9 +34,19 @@ test('defaults reproduce the shipped plugin behavior', () => {
 	for (const [key, value] of Object.entries(expectedPlan)) {
 		assert.equal(settings.plan[key], value, `plan.${key} matches resolvePlan({})`)
 	}
-	assert.deepEqual(settings.plan.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(settings.plan.guards, {
+		minPrefixTokens: 0,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: true,
+	})
 	assert.deepEqual(settings.plan.offload, { enabled: false, thresholdTokens: 12000 })
-	assert.deepEqual(settings.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(settings.guards, {
+		minPrefixTokens: 0,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: true,
+	})
 	assert.deepEqual(settings.offload, {
 		enabled: false,
 		thresholdTokens: 12000,
@@ -464,7 +474,12 @@ test('guards resolve from config and env with 0 defaults', () => {
 		{ guards: { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 150000 } },
 		{ CORE_ATTENTION_GUARDS_MIN_PREFIX: '111' },
 	)
-	assert.deepEqual(config.guards, { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 150000 })
+	assert.deepEqual(config.guards, {
+		minPrefixTokens: 500,
+		retainTailTokens: 1000,
+		stopLineTokens: 150000,
+		protectReasoningPrefix: true,
+	})
 	assert.deepEqual(config.plan.guards, config.guards)
 
 	const env = resolveSettings(
@@ -473,16 +488,27 @@ test('guards resolve from config and env with 0 defaults', () => {
 			CORE_ATTENTION_GUARDS_MIN_PREFIX: '100',
 			CORE_ATTENTION_GUARDS_RETAIN_TAIL: '200',
 			CORE_ATTENTION_GUARDS_STOP_LINE: '300000',
+			CORE_ATTENTION_GUARDS_PROTECT_REASONING: 'false',
 		},
 	)
-	assert.deepEqual(env.guards, { minPrefixTokens: 100, retainTailTokens: 200, stopLineTokens: 300000 })
+	assert.deepEqual(env.guards, {
+		minPrefixTokens: 100,
+		retainTailTokens: 200,
+		stopLineTokens: 300000,
+		protectReasoningPrefix: false,
+	})
 	assert.deepEqual(env.plan.guards, env.guards)
 
 	const invalid = resolveSettings(
 		{ guards: { minPrefixTokens: -1, retainTailTokens: Number.NaN } },
 		{ CORE_ATTENTION_GUARDS_STOP_LINE: 'oops' },
 	)
-	assert.deepEqual(invalid.guards, { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(invalid.guards, {
+		minPrefixTokens: 0,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: true,
+	})
 	assert.ok(invalid.warnings.some((warning) => warning.includes('CORE_ATTENTION_GUARDS_STOP_LINE')))
 })
 

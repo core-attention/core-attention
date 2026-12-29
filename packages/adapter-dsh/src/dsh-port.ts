@@ -19,10 +19,10 @@ import {
 	toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { DshSessionLogPort, messageText } from './dsh-log-port.js'
+import { DshSessionLogPort, hasProtectedReasoningBlocks, messageText } from './dsh-log-port.js'
 import type { DshEvent, DshMessage, DshSession } from './dsh-log-port.js'
 
-export { DshSessionLogPort, messageText }
+export { DshSessionLogPort, hasProtectedReasoningBlocks, messageText }
 export type { DshEvent, DshMessage, DshSession }
 
 /** Classify a DSH session's active surface into pyramid nodes priced by `tokenMeter`. */
@@ -48,18 +48,26 @@ export function classifyDshSurface(
 			continue
 		}
 		const message = session.deriveEventMessage(event)
+		const hasProtectedReasoning = hasProtectedReasoningBlocks(message)
 		if (message) {
 			const text = messageText(message)
 			if (isOffloadText(text)) {
-				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload' })
+				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload', hasProtectedReasoning })
 				continue
 			}
 			if (isCompactCheckpointSource(message.source)) {
-				nodes.push({ seq, tokens, kind: 'tier', tier: tierOfText(text) ?? 'LIGHT', type: event.type })
+				nodes.push({
+					seq,
+					tokens,
+					kind: 'tier',
+					tier: tierOfText(text) ?? 'LIGHT',
+					type: event.type,
+					hasProtectedReasoning,
+				})
 				continue
 			}
 		}
-		nodes.push({ seq, tokens, kind: 'work', tier: null, type: event.type })
+		nodes.push({ seq, tokens, kind: 'work', tier: null, type: event.type, hasProtectedReasoning })
 	}
 
 	return nodes

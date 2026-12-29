@@ -24,6 +24,7 @@
           minPrefixTokens: 0
           retainTailTokens: 8192
           stopLineTokens: 131072
+          protectReasoningPrefix: true
         offload:
           enabled: true
           thresholdTokens: 12000

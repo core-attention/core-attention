@@ -149,3 +149,52 @@ export function extractiveFold(text: string | null | undefined, capTokens: numbe
 		droppedLines: Math.max(0, lines.length - selected.length),
 	}
 }
+
+const FACT_ANCHOR_HINT =
+	/\b(invariant|constraint|decision|must|never|always|threshold|error|failed|exception|timeout|port|http|https|sha256|seq)\b/i
+
+/**
+ * Extract compact, deduplicated verbatim fact anchors (identifiers, numeric thresholds,
+ * error codes, paths, constraints) from raw log event texts to ground tier merges
+ * against original verbatim facts rather than relying solely on prior summaries.
+ */
+export function extractFactAnchors(texts: readonly string[], maxTokens = 512): string {
+	if (!Array.isArray(texts) || texts.length === 0 || maxTokens <= 0) return ''
+	const seen = new Set<string>()
+	const candidates: { order: number; priority: number; line: string }[] = []
+	let order = 0
+
+	for (const chunk of texts) {
+		if (typeof chunk !== 'string' || !chunk) continue
+		for (const raw of chunk.split('\n')) {
+			const line = raw.trim()
+			if (!line || line.length < 4) continue
+			if (tierOfText(line) !== null) continue
+			if (seen.has(line)) continue
+			const hasNeedle = NEEDLE_LINE.test(line)
+			const hasHint = FACT_ANCHOR_HINT.test(line)
+			if (!hasNeedle && !hasHint) continue
+			seen.add(line)
+			const priority = (hasNeedle ? 2 : 0) + (hasHint ? 1 : 0)
+			candidates.push({ order, priority, line })
+			order += 1
+		}
+	}
+
+	if (candidates.length === 0) return ''
+	candidates.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.order - b.order))
+
+	const kept: { order: number; line: string }[] = []
+	let acc = 0
+	for (const item of candidates) {
+		const clipped = item.line.length > 260 ? `${item.line.slice(0, 257)}...` : item.line
+		const cost = estimateTokens(clipped)
+		if (kept.length > 0 && acc + cost > maxTokens) continue
+		kept.push({ order: item.order, line: clipped })
+		acc += cost
+		if (acc >= maxTokens) break
+	}
+
+	kept.sort((a, b) => a.order - b.order)
+	return kept.map((item) => item.line).join('\n')
+}

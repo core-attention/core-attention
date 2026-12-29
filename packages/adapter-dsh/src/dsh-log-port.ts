@@ -24,9 +24,11 @@ export interface DshEvent {
 		arguments?: string
 		isError?: boolean
 		error?: unknown
+		usage?: unknown
 		message?: {
 			name?: string
 			isError?: boolean
+			usage?: unknown
 			content?: DshMessage['content']
 			source?: { callId?: string; [key: string]: unknown }
 		}
@@ -60,6 +62,31 @@ export function messageText(message: DshMessage | null | undefined): string {
 		if (block && block.type === 'text' && typeof block.text === 'string') parts.push(block.text)
 	}
 	return parts.join('\n')
+}
+
+/**
+ * Detect cryptographically signed or encrypted reasoning/thinking content blocks
+ * (e.g. Anthropic signed thinking, redacted_thinking, OpenAI encrypted reasoning).
+ * Unsigned plain reasoning blocks return false.
+ */
+export function hasProtectedReasoningBlocks(message: DshMessage | null | undefined): boolean {
+	if (!message || !Array.isArray(message.content)) return false
+	for (const block of message.content) {
+		if (!block || typeof block !== 'object') continue
+		const type = block.type
+		if (type === 'redacted_thinking') return true
+		if (type === 'thinking' || type === 'reasoning') {
+			if (
+				(typeof block.signature === 'string' && block.signature.length > 0) ||
+				(typeof block.encrypted_content === 'string' && block.encrypted_content.length > 0) ||
+				(typeof block.encrypted === 'string' && block.encrypted.length > 0) ||
+				(typeof block.data === 'string' && block.data.length > 0)
+			) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 /** Read-only `SessionLogPort` view over a DSH durable session. */
@@ -133,6 +160,7 @@ export class DshSessionLogPort implements SessionLogPort {
 			name,
 			isError,
 			callId: event.data?.message?.source?.callId,
+			usage: event.data?.usage ?? event.data?.message?.usage,
 		}
 	}
 }

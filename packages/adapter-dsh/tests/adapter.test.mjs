@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { DshSessionLogPort, messageText } from '../dist/dsh-log-port.js'
+import { DshSessionLogPort, hasProtectedReasoningBlocks, messageText } from '../dist/dsh-log-port.js'
 
 describe('@core-attention/dsh log translation', () => {
 	it('maps DSH session events into CanonicalEvent via DshSessionLogPort', () => {
@@ -70,5 +70,18 @@ describe('@core-attention/dsh log translation', () => {
 		}
 		const port = new DshSessionLogPort(fakeSession)
 		assert.equal(port.eventAt(1)?.name, 'read_history')
+	})
+
+	it('detects signed/encrypted reasoning blocks without false positives on plain reasoning', () => {
+		assert.equal(hasProtectedReasoningBlocks({ content: [{ type: 'thinking', thinking: 'plain thought' }] }), false)
+		assert.equal(
+			hasProtectedReasoningBlocks({ content: [{ type: 'thinking', thinking: 'signed', signature: 'sig-abc' }] }),
+			true,
+		)
+		assert.equal(hasProtectedReasoningBlocks({ content: [{ type: 'redacted_thinking', data: 'enc' }] }), true)
+		assert.equal(
+			hasProtectedReasoningBlocks({ content: [{ type: 'reasoning', encrypted_content: 'ciphertext' }] }),
+			true,
+		)
 	})
 })

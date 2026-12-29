@@ -19,23 +19,39 @@ const NODES = [
 
 const SPAN = { start: 3, end: 4, to: 'MID', op: 'demote' }
 
-test('DEFAULT_GUARD_POLICY is frozen with all guards disabled by default', () => {
+test('DEFAULT_GUARD_POLICY is frozen with numeric guards disabled and reasoning protection on by default', () => {
 	assert.equal(Object.isFrozen(DEFAULT_GUARD_POLICY), true)
 	assert.deepEqual(DEFAULT_GUARD_POLICY, {
 		minPrefixTokens: 0,
 		retainTailTokens: 0,
 		stopLineTokens: 0,
+		protectReasoningPrefix: true,
 	})
 })
 
 test('resolveGuardPolicy returns a fresh object and accepts direct or nested config', () => {
 	const direct = resolveGuardPolicy({ minPrefixTokens: 10, retainTailTokens: 20, stopLineTokens: 30 })
-	assert.deepEqual(direct, { minPrefixTokens: 10, retainTailTokens: 20, stopLineTokens: 30 })
+	assert.deepEqual(direct, {
+		minPrefixTokens: 10,
+		retainTailTokens: 20,
+		stopLineTokens: 30,
+		protectReasoningPrefix: true,
+	})
 	assert.notEqual(direct, DEFAULT_GUARD_POLICY)
-	assert.deepEqual(Object.keys(direct).sort(), ['minPrefixTokens', 'retainTailTokens', 'stopLineTokens'])
+	assert.deepEqual(Object.keys(direct).sort(), [
+		'minPrefixTokens',
+		'protectReasoningPrefix',
+		'retainTailTokens',
+		'stopLineTokens',
+	])
 
-	const nested = resolveGuardPolicy({ guards: { minPrefixTokens: 11 } })
-	assert.deepEqual(nested, { minPrefixTokens: 11, retainTailTokens: 0, stopLineTokens: 0 })
+	const nested = resolveGuardPolicy({ guards: { minPrefixTokens: 11, protectReasoningPrefix: false } })
+	assert.deepEqual(nested, {
+		minPrefixTokens: 11,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: false,
+	})
 
 	assert.deepEqual(resolveGuardPolicy(), DEFAULT_GUARD_POLICY)
 })
@@ -49,13 +65,23 @@ test('resolveGuardPolicy rejects non-finite, negative, and non-number values per
 	assert.deepEqual(resolved, DEFAULT_GUARD_POLICY)
 
 	const mixed = resolveGuardPolicy({ minPrefixTokens: 5, retainTailTokens: NaN, stopLineTokens: 0 })
-	assert.deepEqual(mixed, { minPrefixTokens: 5, retainTailTokens: 0, stopLineTokens: 0 })
+	assert.deepEqual(mixed, {
+		minPrefixTokens: 5,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: true,
+	})
 
 	const customDefaults = resolveGuardPolicy(
 		{ retainTailTokens: null },
-		{ minPrefixTokens: 1, retainTailTokens: 2, stopLineTokens: 3 },
+		{ minPrefixTokens: 1, retainTailTokens: 2, stopLineTokens: 3, protectReasoningPrefix: false },
 	)
-	assert.deepEqual(customDefaults, { minPrefixTokens: 1, retainTailTokens: 2, stopLineTokens: 3 })
+	assert.deepEqual(customDefaults, {
+		minPrefixTokens: 1,
+		retainTailTokens: 2,
+		stopLineTokens: 3,
+		protectReasoningPrefix: false,
+	})
 })
 
 test('prefixTokensBefore sums tokens strictly before startSeq', () => {

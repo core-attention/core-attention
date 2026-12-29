@@ -26,6 +26,8 @@ export interface ClassifiedNode {
 	tier: Tier | null
 	/** Canonical event kind or mechanism tag (e.g. `'tool/result'`, `'offload'`). */
 	type?: string | null
+	/** True when this surface node carries signed/encrypted reasoning or thinking blocks. */
+	hasProtectedReasoning?: boolean
 }
 
 /** One planned tier transition on the surface. */
@@ -73,6 +75,8 @@ export interface CanonicalEvent {
 	isError?: boolean
 	/** Optional tool call identifier correlating calls and results. */
 	callId?: string
+	/** Optional provider-reported token usage attached to assistant or compaction events. */
+	usage?: unknown
 }
 
 /**
@@ -182,6 +186,15 @@ export interface WindowSnapshot {
 	}
 	declined: Record<string, number>
 	saturated: boolean
+	cache?: {
+		requests: number
+		inputTokens: number
+		outputTokens: number
+		cacheReadTokens: number
+		cacheWriteTokens: number
+		uncachedInputTokens: number
+		cacheHitRate: number
+	}
 }
 
 /** Audit decision actions recorded in the ledger. */

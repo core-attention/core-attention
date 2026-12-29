@@ -42,6 +42,8 @@ export const ENV = Object.freeze({
 	guardsMinPrefix: 'CORE_ATTENTION_GUARDS_MIN_PREFIX',
 	guardsRetainTail: 'CORE_ATTENTION_GUARDS_RETAIN_TAIL',
 	guardsStopLine: 'CORE_ATTENTION_GUARDS_STOP_LINE',
+	guardsProtectReasoning: 'CORE_ATTENTION_GUARDS_PROTECT_REASONING',
+	allowHeavySelfMerge: 'CORE_ATTENTION_ALLOW_HEAVY_SELF_MERGE',
 	offloadEnabled: 'CORE_ATTENTION_OFFLOAD_ENABLED',
 	offloadThreshold: 'CORE_ATTENTION_OFFLOAD_THRESHOLD',
 })
@@ -123,6 +125,7 @@ const GUARD_DEFAULTS: Readonly<GuardPolicy> = Object.freeze({
 	minPrefixTokens: 0,
 	retainTailTokens: 0,
 	stopLineTokens: 0,
+	protectReasoningPrefix: true,
 })
 
 const BOOLEAN_TRUE = new Set(['1', 'true', 'yes', 'on'])
@@ -239,6 +242,8 @@ export function parseEnv(env: Record<string, string | undefined> = {}): {
 	number('guardsMinPrefix', ['guards', 'minPrefixTokens'])
 	number('guardsRetainTail', ['guards', 'retainTailTokens'])
 	number('guardsStopLine', ['guards', 'stopLineTokens'])
+	boolean('guardsProtectReasoning', ['guards', 'protectReasoningPrefix'])
+	boolean('allowHeavySelfMerge', ['allowHeavySelfMerge'])
 	boolean('offloadEnabled', ['offload', 'enabled'])
 	number('offloadThreshold', ['offload', 'thresholdTokens'], { positive: true })
 
@@ -285,6 +290,10 @@ function resolveGuards(merged: Record<string, unknown>): GuardPolicy {
 		minPrefixTokens: finiteNonNegative(source.minPrefixTokens) ?? GUARD_DEFAULTS.minPrefixTokens,
 		retainTailTokens: finiteNonNegative(source.retainTailTokens) ?? GUARD_DEFAULTS.retainTailTokens,
 		stopLineTokens: finiteNonNegative(source.stopLineTokens) ?? GUARD_DEFAULTS.stopLineTokens,
+		protectReasoningPrefix:
+			typeof source.protectReasoningPrefix === 'boolean'
+				? source.protectReasoningPrefix
+				: GUARD_DEFAULTS.protectReasoningPrefix,
 	}
 }
 

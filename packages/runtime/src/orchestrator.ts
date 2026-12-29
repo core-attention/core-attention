@@ -14,8 +14,11 @@ import {
 	buildOffloadPreview,
 	estimateTokens,
 	evaluateTransitionGuards,
+	extractFactAnchors,
 	extractiveFold,
 	isEmergency,
+	isOffloadText,
+	normalizeUsage,
 	planNextTransition,
 	recallSignature,
 	renderRecallBlock,
@@ -23,7 +26,9 @@ import {
 	resolveSettings,
 	shouldOffload,
 	shouldWriteRecallBlock,
+	summarizeMetrics,
 	tagTier,
+	tierOfText,
 	truncateForWindow,
 	windowCap,
 } from '@core-attention/core'
@@ -31,6 +36,7 @@ import type {
 	ClassifiedNode,
 	GuardPolicy,
 	HarnessHostPort,
+	NormalizedUsage,
 	OffloadPolicy,
 	ResolvedSettings,
 	RetrieverFactory,
@@ -41,7 +47,7 @@ import type {
 } from '@core-attention/core'
 import { CoreMemoryStore } from './core-memory.js'
 import { Ledger } from './ledger.js'
-import { LogIndex, readHistory as readHistoryFromLog, renderHits } from './log-index.js'
+import { LogIndex, NON_INDEXED_TOOLS, readHistory as readHistoryFromLog, renderHits } from './log-index.js'
 import { protocolText } from './prompt-protocol.js'
 
 /**
@@ -89,6 +95,7 @@ export class AttentionOrchestrator {
 
 	private readonly _windows = new Map<string, SessionWindow>()
 	private readonly _recallSignatures = new Map<string, { signature: string }>()
+	private readonly _usageState = new Map<string, { scannedTo: number; records: NormalizedUsage[] }>()
 
 	constructor(options: OrchestratorOptions = {}) {
 		this.settings = options.settings ?? resolveSettings(options.config ?? {}, options.env ?? process.env)
@@ -117,6 +124,7 @@ export class AttentionOrchestrator {
 	/** Observe one pre-step window state without mutating the surface. */
 	observeStep(host: HarnessHostPort): void {
 		try {
+			this.syncUsage(host.log)
 			const surface = host.classifySurface()
 			this.ledger.window(
 				surface,
@@ -127,6 +135,62 @@ export class AttentionOrchestrator {
 		} catch (error) {
 			host.warn?.('window accounting failed', error)
 		}
+	}
+
+	/**
+	 * Incrementally harvest provider-reported token usage (including `cacheReadTokens`)
+	 * from newly appended session log events into the ledger and per-session cache summary.
+	 */
+	syncUsage(log: SessionLogPort): number {
+		const id = String(log.id)
+		let state = this._usageState.get(id)
+		if (state === undefined) {
+			state = { scannedTo: 0, records: [] }
+			this._usageState.set(id, state)
+		}
+		const total = Number(log.length)
+		let added = 0
+		for (let seq = state.scannedTo; seq < total; seq += 1) {
+			const event = log.eventAt(seq)
+			if (!event || event.usage == null) continue
+			const normalized = normalizeUsage(event.usage)
+			if (
+				normalized.inputTokens === 0 &&
+				normalized.outputTokens === 0 &&
+				normalized.cacheReadTokens === 0 &&
+				normalized.cacheWriteTokens === 0
+			) {
+				continue
+			}
+			state.records.push(normalized)
+			this.ledger.usage(event.usage, {
+				sessionId: id,
+				seq,
+				source: event.kind,
+			})
+			added += 1
+		}
+		state.scannedTo = total
+		return added
+	}
+
+	/**
+	 * Extract verbatim fact anchors from raw session log events in `[startSeq, endSeq]`
+	 * so tier merges (`MID -> HEAVY`) stay grounded in original identifiers, numbers,
+	 * paths, and constraints rather than summarizing summaries blindly.
+	 */
+	buildMergeFactAnchors(log: SessionLogPort, startSeq: number, endSeq: number, maxTokens = 512): string {
+		const total = Number(log.length)
+		const upper = Math.min(endSeq, total - 1)
+		const texts: string[] = []
+		for (let seq = Math.max(0, startSeq); seq <= upper; seq += 1) {
+			const event = log.eventAt(seq)
+			if (!event || !event.text) continue
+			if (event.name && NON_INDEXED_TOOLS.has(event.name)) continue
+			if (isOffloadText(event.text) || tierOfText(event.text) !== null) continue
+			texts.push(event.text)
+		}
+		return extractFactAnchors(texts, maxTokens)
 	}
 
 	/** Reset per-turn transition budget and saturation flag at turn idle boundary. */
@@ -150,12 +214,14 @@ export class AttentionOrchestrator {
 		const id = String(sessionId)
 		this._windows.delete(id)
 		this._recallSignatures.delete(id)
+		this._usageState.delete(id)
 		this.logIndex.forget(id)
 		this.coreMemory.forget(id)
 	}
 
 	/** Read-only window snapshot for `window_status`. */
 	windowSnapshot(host: HarnessHostPort): WindowSnapshot {
+		this.syncUsage(host.log)
 		const surface = host.classifySurface()
 		const plan = this.settings.plan
 		const accounted = accountedTokens(surface)
@@ -168,6 +234,8 @@ export class AttentionOrchestrator {
 			slot.tokens += node.tokens
 			slot.count += 1
 		}
+		const usageRecords = this._usageState.get(String(host.sessionId))?.records ?? []
+		const cache = summarizeMetrics(usageRecords)
 		return {
 			total: accounted,
 			cap: windowCap(plan),
@@ -182,6 +250,7 @@ export class AttentionOrchestrator {
 			},
 			declined: Object.fromEntries(Object.entries(stats).filter(([key]) => key.startsWith('declined'))),
 			saturated: win.saturated,
+			cache,
 		}
 	}
 
@@ -261,6 +330,8 @@ export class AttentionOrchestrator {
 		const sessionId = host.sessionId
 		const cap = windowCap(plan)
 		const observeOnly = this.settings.observeOnly
+
+		this.syncUsage(host.log)
 
 		if (!observeOnly) {
 			if (this.settings.recall.enabled) this._injectRecallBlock(host)

@@ -13,7 +13,7 @@ import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { DshContext, SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { configSchema } from './config-schema.js'
-import { createDshHostPort, messageText } from './dsh-port.js'
+import { createDshHostPort, DshSessionLogPort, messageText } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
 
 const BASIC_KEYS = [
@@ -123,7 +123,33 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			}
 		}
 
-		const result = await super.summarize(input, agent, signal)
+		let effectiveInput = input
+		if (pending?.kind === 'transition' && pending.op === 'merge' && agent?.session) {
+			const anchors = this.orchestrator.buildMergeFactAnchors(
+				new DshSessionLogPort(agent.session),
+				pending.start,
+				pending.end,
+			)
+			if (anchors) {
+				const groundingMessage = {
+					role: 'user',
+					content: [
+						{
+							type: 'text',
+							text:
+								'[VERBATIM FACT ANCHORS FROM RAW SESSION LOG — preserve these exact identifiers, paths, error codes, thresholds, and constraints when merging summaries]\n' +
+								anchors,
+						},
+					],
+				}
+				effectiveInput = {
+					...input,
+					messages: [...(input.messages ?? []), groundingMessage],
+				}
+			}
+		}
+
+		const result = await super.summarize(effectiveInput, agent, signal)
 		if (agent?.session) this.orchestrator.recordLlmFold(sessionId)
 		return {
 			...result,

@@ -112,4 +112,35 @@ describe('@core-attention/runtime', () => {
 		assert.equal(updated.updated, true)
 		assert.ok(orchestrator.renderProtocol(log).includes('never mutate log'))
 	})
+
+	it('harvests incremental provider usage with cacheHitRate and builds merge fact anchors', () => {
+		const orchestrator = new AttentionOrchestrator({ config: { window: { work: 1000 } } })
+		const events = [
+			{ seq: 0, kind: 'user/message', text: 'Constraint: threshold 850ms on node_07' },
+			{
+				seq: 1,
+				kind: 'assistant/message',
+				text: 'checked',
+				usage: { inputTokens: 604, outputTokens: 281, totalTokens: 11381, cacheReadTokens: 10496 },
+			},
+			{
+				seq: 2,
+				kind: 'compaction/summary',
+				text: '== OLDER HISTORY — medium summary ==\nsummary',
+				usage: { inputTokens: 252, outputTokens: 1026, totalTokens: 13310, cacheReadTokens: 12032 },
+			},
+		]
+		const log = makeLog('s4', events)
+		assert.equal(orchestrator.syncUsage(log), 2)
+		assert.equal(orchestrator.syncUsage(log), 0) // incremental idempotency
+
+		const usageRecords = orchestrator.ledger.records.filter((r) => r.kind === 'usage')
+		assert.equal(usageRecords.length, 2)
+		assert.equal(usageRecords[0].cacheReadTokens, 10496)
+		assert.ok(usageRecords[0].cacheHitRate > 0.94)
+
+		const anchors = orchestrator.buildMergeFactAnchors(log, 0, 2)
+		assert.ok(anchors.includes('850ms'))
+		assert.equal(anchors.includes('== OLDER HISTORY'), false)
+	})
 })

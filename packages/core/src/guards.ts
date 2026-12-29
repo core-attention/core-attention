@@ -11,15 +11,17 @@ export interface GuardPolicy {
 	minPrefixTokens: number
 	retainTailTokens: number
 	stopLineTokens: number
+	protectReasoningPrefix?: boolean
 }
 
 export const DEFAULT_GUARD_POLICY: Readonly<GuardPolicy> = Object.freeze({
 	minPrefixTokens: 0,
 	retainTailTokens: 0,
 	stopLineTokens: 0,
+	protectReasoningPrefix: true,
 })
 
-const GUARD_KEYS = ['minPrefixTokens', 'retainTailTokens', 'stopLineTokens'] as const
+const NUMERIC_GUARD_KEYS = ['minPrefixTokens', 'retainTailTokens', 'stopLineTokens'] as const
 
 export function resolveGuardPolicy(
 	config: Record<string, unknown> | GuardPolicy | undefined = {},
@@ -33,8 +35,9 @@ export function resolveGuardPolicy(
 		minPrefixTokens: 0,
 		retainTailTokens: 0,
 		stopLineTokens: 0,
+		protectReasoningPrefix: true,
 	}
-	for (const key of GUARD_KEYS) {
+	for (const key of NUMERIC_GUARD_KEYS) {
 		const baseVal = base[key]
 		const fallback =
 			typeof baseVal === 'number' && Number.isFinite(baseVal) && baseVal >= 0
@@ -43,6 +46,12 @@ export function resolveGuardPolicy(
 		const value = source[key]
 		policy[key] = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : fallback
 	}
+	const fallbackReasoning =
+		typeof base.protectReasoningPrefix === 'boolean'
+			? base.protectReasoningPrefix
+			: DEFAULT_GUARD_POLICY.protectReasoningPrefix
+	policy.protectReasoningPrefix =
+		typeof source.protectReasoningPrefix === 'boolean' ? source.protectReasoningPrefix : fallbackReasoning
 	return policy
 }
 
@@ -74,7 +83,18 @@ export function isEmergency(accountedTokens: number, policy: GuardPolicy = DEFAU
 	return stopLine > 0 && accountedTokens >= stopLine
 }
 
-export type GuardVerdictReason = 'ok' | 'invalid-span' | 'prefix-protected' | 'retains-tail'
+export type GuardVerdictReason =
+	| 'ok'
+	| 'invalid-span'
+	| 'prefix-protected'
+	| 'retains-tail'
+	| 'reasoning-protected'
+
+/** Whether any node on the active surface carries signed/encrypted reasoning blocks. */
+export function hasProtectedReasoningInSurface(nodes: readonly ClassifiedNode[] | null | undefined): boolean {
+	if (!Array.isArray(nodes)) return false
+	return nodes.some((node) => node?.hasProtectedReasoning === true)
+}
 
 export interface GuardVerdict {
 	allowed: boolean
@@ -123,6 +143,9 @@ export function evaluateTransitionGuards({
 	if (spanNodes === 0 || spanTokens <= 0) return rejected('invalid-span')
 
 	const guardPolicy = policy ?? DEFAULT_GUARD_POLICY
+	if (guardPolicy.protectReasoningPrefix !== false && hasProtectedReasoningInSurface(nodes)) {
+		return rejected('reasoning-protected')
+	}
 	if (guardPolicy.minPrefixTokens > 0 && prefixTokens < guardPolicy.minPrefixTokens) {
 		return rejected('prefix-protected')
 	}

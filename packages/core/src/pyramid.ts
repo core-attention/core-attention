@@ -40,6 +40,7 @@ export interface WindowPlan {
 	localShrinkRatio: number
 	minViableShadowTokens: number
 	mergeFloorTokens: number
+	allowHeavySelfMerge: boolean
 }
 
 export interface WindowAccounting {
@@ -72,6 +73,7 @@ export function defaultPlan(): WindowPlan {
 		localShrinkRatio: 0.85,
 		minViableShadowTokens: MIN_VIABLE_SHADOW_TOKENS,
 		mergeFloorTokens: DEFAULT_MERGE_FLOOR_TOKENS,
+		allowHeavySelfMerge: false,
 	}
 }
 
@@ -107,6 +109,7 @@ export function resolvePlan(config?: Record<string, unknown> | null): WindowPlan
 	}
 	if (typeof source.auto === 'boolean') plan.auto = source.auto
 	if (typeof source.localFold === 'boolean') plan.localFold = source.localFold
+	if (typeof source.allowHeavySelfMerge === 'boolean') plan.allowHeavySelfMerge = source.allowHeavySelfMerge
 	return plan
 }
 
@@ -150,6 +153,7 @@ export function planNextTransition(
 
 	for (const tier of TIERS) {
 		if (tier === 'LIGHT' && plan.light <= 0) continue
+		if (tier === 'HEAVY' && !plan.allowHeavySelfMerge) continue
 		const to = MERGE_TARGET[tier]
 		if (to === 'MID' && plan.mid <= 0) continue
 		if (to === 'HEAVY' && plan.heavy <= 0) continue

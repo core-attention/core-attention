@@ -15,6 +15,7 @@ import {
 	digest,
 	estimateTokens,
 	evaluateTransitionGuards,
+	extractFactAnchors,
 	extractiveFold,
 	frameUntrusted,
 	isEmergency,
@@ -185,5 +186,52 @@ describe('@core-attention/core', () => {
 		assert.equal(s.observeOnly, true)
 		assert.equal(s.budgetReconciled, true)
 		assert.equal(account([], s.plan).cap, windowCap(s.plan))
+
+		// Exclusive inputTokens + totalTokens (DSH / pi-ai usage shape)
+		const exclusive = normalizeUsage({
+			inputTokens: 604,
+			outputTokens: 281,
+			totalTokens: 11381,
+			cacheReadTokens: 10496,
+		})
+		assert.equal(exclusive.inputTokens, 11100)
+		assert.equal(exclusive.uncachedInputTokens, 604)
+		assert.ok(Math.abs(exclusive.cacheHitRate - 10496 / 11100) < 1e-6)
+	})
+
+	it('prevents HEAVY self-merge by default, extracts verbatim fact anchors, and guards protected reasoning', () => {
+		const plan = { ...defaultPlan(), work: 1000, mid: 1000, heavy: 1000, light: 0, minViableShadowTokens: 100, mergeFloorTokens: 400 }
+		const heavySurface = [
+			{ seq: 0, tokens: 100, kind: 'system', tier: null },
+			{ seq: 1, tokens: 400, kind: 'tier', tier: 'HEAVY' },
+			{ seq: 2, tokens: 400, kind: 'tier', tier: 'HEAVY' },
+			{ seq: 3, tokens: 200, kind: 'work', tier: null },
+		]
+		assert.equal(planNextTransition(heavySurface, plan), null)
+		assert.equal(planNextTransition(heavySurface, { ...plan, allowHeavySelfMerge: true })?.op, 'merge')
+
+		const anchors = extractFactAnchors([
+			'== OLDER HISTORY — medium summary ==\nsummary line',
+			'Constraint: always use UTC timestamps\nlatency threshold 850ms on node_07\njust plain chatter',
+		])
+		assert.ok(anchors.includes('850ms'))
+		assert.ok(anchors.includes('UTC'))
+		assert.equal(anchors.includes('== OLDER HISTORY'), false)
+
+		const guardedNodes = [
+			{ seq: 0, tokens: 100, kind: 'system', tier: null },
+			{ seq: 1, tokens: 500, kind: 'work', tier: null, hasProtectedReasoning: true },
+			{ seq: 2, tokens: 500, kind: 'work', tier: null },
+		]
+		const t = { op: 'demote', start: 1, end: 1, to: 'MID', fromTok: 500, fromCount: 1 }
+		assert.equal(evaluateTransitionGuards({ nodes: guardedNodes, transition: t }).reason, 'reasoning-protected')
+		assert.equal(
+			evaluateTransitionGuards({
+				nodes: guardedNodes,
+				transition: t,
+				policy: { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0, protectReasoningPrefix: false },
+			}).allowed,
+			true,
+		)
 	})
 })

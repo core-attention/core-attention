@@ -171,6 +171,7 @@ export function windowStatusTool(engine: CoreAttentionDshEngine): unknown {
 					transitions: { type: 'object', required: true, additionalProperties: true },
 					declined: { type: 'object', required: true, additionalProperties: true },
 					saturated: { type: 'boolean', required: true },
+					cache: { type: 'object', additionalProperties: true },
 				},
 			},
 			render: (
@@ -182,6 +183,13 @@ export function windowStatusTool(engine: CoreAttentionDshEngine): unknown {
 					tiers: Record<string, { tokens: number; count: number }>
 					transitions: Record<string, number>
 					declined: Record<string, number>
+					cache?: {
+						requests: number
+						inputTokens: number
+						cacheReadTokens: number
+						uncachedInputTokens: number
+						cacheHitRate: number
+					}
 				},
 			) => [
 				{
@@ -200,7 +208,10 @@ export function windowStatusTool(engine: CoreAttentionDshEngine): unknown {
 						Object.entries(value.declined)
 							.filter(([, n]) => n > 0)
 							.map(([reason, n]) => `${reason} ${n}`)
-							.join(', '),
+							.join(', ') +
+						(value.cache && value.cache.requests > 0
+							? `\n  cache: ${value.cache.cacheReadTokens}/${value.cache.inputTokens} read (${(value.cache.cacheHitRate * 100).toFixed(1)}% hit, ${value.cache.uncachedInputTokens} uncached across ${value.cache.requests} requests)`
+							: ''),
 				},
 			],
 		},

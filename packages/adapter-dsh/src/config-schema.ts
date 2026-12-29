@@ -27,6 +27,7 @@ export function configSchema(extra: Record<string, any> = {}): unknown {
 		minShrinkRatio: z.number(),
 		minViableShadowTokens: z.number(),
 		mergeFloorTokens: z.number(),
+		allowHeavySelfMerge: z.boolean(),
 		auto: z.boolean(),
 		localFold: z.boolean(),
 		preset: z.string(),
@@ -35,6 +36,7 @@ export function configSchema(extra: Record<string, any> = {}): unknown {
 			minPrefixTokens: z.number(),
 			retainTailTokens: z.number(),
 			stopLineTokens: z.number(),
+			protectReasoningPrefix: z.boolean(),
 		}),
 		offload: z.object({
 			enabled: z.boolean(),

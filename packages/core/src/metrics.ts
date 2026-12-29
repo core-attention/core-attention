@@ -55,7 +55,7 @@ export function normalizeUsage(usage: unknown): NormalizedUsage {
 		}
 	}
 
-	const inputTokens = nonNeg(pick(usage, ['prompt_tokens', 'input_tokens', 'inputTokens']))
+	const rawInputTokens = nonNeg(pick(usage, ['prompt_tokens', 'input_tokens', 'inputTokens']))
 	const outputTokens = nonNeg(pick(usage, ['completion_tokens', 'output_tokens', 'outputTokens']))
 
 	const details = isObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details : {}
@@ -71,7 +71,23 @@ export function normalizeUsage(usage: unknown): NormalizedUsage {
 
 	const cacheReadTokens = nonNeg(cacheReadRaw)
 	const cacheWriteTokens = nonNeg(cacheWriteRaw)
-	const uncachedInputTokens = Math.max(0, inputTokens - cacheReadTokens)
+	const totalTokens = nonNeg(pick(usage, ['total_tokens', 'totalTokens']))
+
+	// Some adapters (e.g. pi-ai / DSH dsh-llm) report `inputTokens` as UNCAHCED input
+	// and set `totalTokens = inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens`.
+	// Detect that exclusive shape accurately when `totalTokens` matches the sum and
+	// `cacheReadTokens + cacheWriteTokens > 0`, while preserving inclusive OpenAI/flat shapes.
+	const isExclusiveInput =
+		totalTokens > 0 &&
+		cacheReadTokens + cacheWriteTokens > 0 &&
+		Math.abs(rawInputTokens + outputTokens + cacheReadTokens + cacheWriteTokens - totalTokens) <= 2
+
+	const inputTokens = isExclusiveInput
+		? rawInputTokens + cacheReadTokens + cacheWriteTokens
+		: rawInputTokens
+	const uncachedInputTokens = isExclusiveInput
+		? rawInputTokens
+		: Math.max(0, inputTokens - cacheReadTokens)
 	const cacheHitRate = inputTokens > 0 ? Math.min(1, cacheReadTokens / inputTokens) : 0
 
 	return {
