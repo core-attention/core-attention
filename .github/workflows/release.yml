@@ -46,7 +46,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
           cache: pnpm
 
@@ -59,6 +59,8 @@ jobs:
       - name: Resolve release parameters
         id: meta
         shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [[ "${{ github.event_name }}" == "push" ]]; then
             TAG="${GITHUB_REF_NAME}"
@@ -74,14 +76,22 @@ jobs:
             TAG="v${PKG_VER}"
             DRY_RUN="${{ inputs.dry_run }}"
             DIST_TAG="${{ inputs.dist_tag }}"
-            SKIP_GH_RELEASE="${{ inputs.skip_github_release }}"
+            SKIP_GH_RELEASE="false"
+            if [[ "${{ inputs.skip_github_release }}" == "true" ]]; then
+              SKIP_GH_RELEASE="true"
+            fi
+          fi
+          HAS_NPM_TOKEN="false"
+          if [[ -n "${NPM_TOKEN}" ]]; then
+            HAS_NPM_TOKEN="true"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
           echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
           echo "dist_tag=${DIST_TAG}" >> "$GITHUB_OUTPUT"
           echo "skip_github_release=${SKIP_GH_RELEASE}" >> "$GITHUB_OUTPUT"
-          echo "Release parameters: tag=${TAG}, dry_run=${DRY_RUN}, dist_tag=${DIST_TAG}"
+          echo "has_npm_token=${HAS_NPM_TOKEN}" >> "$GITHUB_OUTPUT"
+          echo "Release parameters: tag=${TAG}, dry_run=${DRY_RUN}, dist_tag=${DIST_TAG}, auth=$([[ "$HAS_NPM_TOKEN" == "true" ]] && echo token || echo oidc)"
 
       - name: Pack all publishable packages
         run: |
@@ -105,21 +115,22 @@ jobs:
           echo "Dry-run mode enabled; running pnpm publish --dry-run (no registry writes)."
           pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' publish --access public --tag "${{ steps.meta.outputs.dist_tag }}" --dry-run --no-git-checks
 
-      - name: Verify NPM_TOKEN secret is configured
-        if: steps.meta.outputs.dry_run != 'true'
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          if [[ -z "${NPM_TOKEN}" ]]; then
-            echo "::error::NPM_TOKEN repository secret is not set. Create a granular npm publish token for the @core-attention scope and add it as NPM_TOKEN in GitHub repo Settings -> Secrets and variables -> Actions."
-            exit 1
-          fi
-
-      - name: Publish packages to npm with provenance
-        if: steps.meta.outputs.dry_run != 'true'
+      - name: Publish packages to npm (Token bootstrap)
+        if: steps.meta.outputs.dry_run != 'true' && steps.meta.outputs.has_npm_token == 'true'
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          echo "Publishing via NPM_TOKEN (bootstrap mode)."
+          pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' publish \
+            --access public \
+            --tag "${{ steps.meta.outputs.dist_tag }}" \
+            --provenance \
+            --no-git-checks
+
+      - name: Publish packages to npm (OIDC Trusted Publishing)
+        if: steps.meta.outputs.dry_run != 'true' && steps.meta.outputs.has_npm_token != 'true'
+        run: |
+          echo "NPM_TOKEN not set; publishing via npm Trusted Publishing (OIDC) with npm $(npm -v)."
           pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' publish \
             --access public \
             --tag "${{ steps.meta.outputs.dist_tag }}" \
