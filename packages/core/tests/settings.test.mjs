@@ -74,7 +74,7 @@ test('defaults reproduce the shipped plugin behavior', () => {
 		},
 	})
 	assert.deepEqual(settings.ledger, { enabled: true, path: '', maxBytes: 0, rotateKeep: 3 })
-	assert.equal(settings.sessionScope, 'subagent')
+	assert.equal(settings.sessionScope, 'all')
 	assert.deepEqual(settings.disabledWorkspaces, [])
 	assert.deepEqual(settings.budget, {
 		maxTokens: DEFAULT_CAP,
@@ -356,17 +356,17 @@ test('resolveBudget is pure over an arbitrary plan and config', () => {
 
 // ------------------------------------------------------------ session scope
 
-test('sessionScope is validated with subagent as the fallback', () => {
-	assert.equal(resolveSettings({}, {}).sessionScope, 'subagent')
-	assert.equal(resolveSettings({ sessionScope: 'all' }, {}).sessionScope, 'all')
-	assert.equal(resolveSettings({}, { CORE_ATTENTION_SESSION_SCOPE: 'all' }).sessionScope, 'all')
+test('sessionScope is validated with all as the fallback', () => {
+	assert.equal(resolveSettings({}, {}).sessionScope, 'all')
+	assert.equal(resolveSettings({ sessionScope: 'subagent' }, {}).sessionScope, 'subagent')
+	assert.equal(resolveSettings({}, { CORE_ATTENTION_SESSION_SCOPE: 'subagent' }).sessionScope, 'subagent')
 
 	const invalidConfig = resolveSettings({ sessionScope: 'every' }, {})
-	assert.equal(invalidConfig.sessionScope, 'subagent')
+	assert.equal(invalidConfig.sessionScope, 'all')
 	assert.ok(invalidConfig.warnings.some((warning) => warning.includes('sessionScope') && warning.includes('every')))
 
 	const invalidEnv = resolveSettings({}, { CORE_ATTENTION_SESSION_SCOPE: 'bogus' })
-	assert.equal(invalidEnv.sessionScope, 'subagent')
+	assert.equal(invalidEnv.sessionScope, 'all')
 	assert.ok(invalidEnv.warnings.some((warning) => warning.includes('sessionScope') && warning.includes('bogus')))
 })
 

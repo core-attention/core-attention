@@ -30,7 +30,7 @@
           thresholdTokens: 12000
           errorThresholdTokens: 8000
           hardCharLimit: 200000
-        sessionScope: subagent
+        sessionScope: all
         disabledWorkspaces: []
         recall:
           enabled: true

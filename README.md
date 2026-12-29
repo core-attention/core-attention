@@ -25,22 +25,40 @@ packages/adapter-dsh (@core-attention/dsh)  ──────▶ packages/retri
 | [`packages/runtime`](./packages/runtime) | Harness-agnostic `AttentionOrchestrator`, incremental `LogIndex` (BM25 × salience), `CoreMemoryStore`, rotating `Ledger`/`JsonlStore`, canonical tool executors, and context protocol prompt | `@core-attention/core` |
 | [`packages/retriever-hybrid`](./packages/retriever-hybrid) | Optional zero-dependency hybrid `Retriever`: BM25 fused via RRF with any OpenAI-compatible `/v1/embeddings` server (Ollama, llama.cpp, vLLM, Lemonade, hosted APIs); lazy batching, circuit breaker, fail-open fallback to BM25 | `@core-attention/core` |
 | [`packages/adapter-dsh`](./packages/adapter-dsh) | Thin DeepSeek Harness (`dsh`) compaction bundle (`@core-attention/dsh`), `cordis.patch.yml`, `schemastery` config schema, tools/prompt bindings, optional hybrid retriever wiring (`recall.embedding`) | `@core-attention/core`, `@core-attention/runtime`, `@core-attention/retriever-hybrid` (`@deepseek-ai/*` via `peerDependencies`) |
-| [`packages/cli`](./packages/cli) | Zero-dependency `core-attention` diagnostic and offline-tuning CLI (`@core-attention/cli`): `inspect` summarizes JSONL session ledgers (window tiers, transitions, decision reasons, cache hit rate), and `replay` re-runs recorded window trajectories through the real `SessionWindow` convergence gate against candidate `WindowPlan` budgets | `@core-attention/core`, `@core-attention/runtime`, Node built-ins (`node:fs`, `node:util`) |
+| [`packages/cli`](./packages/cli) | Zero-dependency `core-attention` diagnostic and offline-tuning CLI (`@core-attention/cli`): `inspect` summarizes JSONL session ledgers (window tiers, transitions, decision reasons, cache hit rate), and `replay` re-runs recorded window trajectories through the real `SessionWindow` convergence gate against candidate `WindowPlan` budgets | `@core-attention/core`, Node built-ins (`node:fs`, `node:util`) |
 | [`packages/conformance`](./packages/conformance) | Shared harness-independent conformance test suite verifying convergence, layout, offload, recall, guards, and audit invariants | Workspace packages (private) |
 
-## Quick Start
+## Install & Use with DeepSeek Harness (`dsh`)
+
+### From npm (Recommended)
+
+**DSH Desktop / Web App**: Open **Plugins → Add Plugin** → enter `@core-attention/dsh` → install and enable (restart DSH once to attach to existing sessions). Offline `.tgz` bundles are also attached to every [GitHub Release](https://github.com/core-attention/core-attention/releases).
+
+**DSH CLI**:
+
+```bash
+# Install into your headless or web profile
+dsh plugin --profile headless add @core-attention/dsh
+dsh plugin --profile web add @core-attention/dsh
+```
+
+`sessionScope` defaults to `all` so both main sessions and subagents are managed out of the box (set `sessionScope: subagent` in plugin settings if you want to restrict Core Attention to subagents only).
+
+**Diagnostic CLI** (`inspect` ledgers & offline `replay`):
+
+```bash
+npx @core-attention/cli inspect /path/to/core-attention-ledger.jsonl
+npx @core-attention/cli replay  /path/to/core-attention-ledger.jsonl --work 32768
+```
+
+### Local Monorepo Development
 
 ```bash
 pnpm install
 pnpm build
 pnpm test
-```
 
-## Testing with DeepSeek Harness (`dsh`)
-
-Install the local `@core-attention/dsh` bundle into an isolated test profile:
-
-```bash
+# Link into an isolated test profile
 dsh core-attention-dev --from-default-profile headless --dump-config >/dev/null
 dsh plugin --profile core-attention-dev add ./packages/adapter-dsh
 dsh --profile core-attention-dev --dump-config

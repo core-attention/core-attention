@@ -24,6 +24,7 @@
     "test:conformance": "pnpm --filter @core-attention/conformance test",
     "test:hybrid": "pnpm --filter @core-attention/retriever-hybrid test",
     "test:cli": "pnpm --filter @core-attention/cli test",
+    "pack:verify": "rm -rf /tmp/core-attention-pack-verify && mkdir -p /tmp/core-attention-pack-verify && pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' pack --pack-destination /tmp/core-attention-pack-verify && node scripts/pack-verify.mjs /tmp/core-attention-pack-verify",
     "check": "pnpm build && pnpm test"
   },
   "devDependencies": {

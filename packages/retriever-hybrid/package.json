@@ -3,6 +3,25 @@
   "version": "0.1.0",
   "description": "Zero-dependency BM25 + OpenAI-compatible embedding hybrid retriever with RRF fusion and fail-open fallback for Core Attention.",
   "license": "SEE LICENSE IN LICENSE",
+  "author": "Core Attention Contributors (jdjingdian)",
+  "homepage": "https://github.com/core-attention/core-attention#readme",
+  "bugs": {
+    "url": "https://github.com/core-attention/core-attention/issues"
+  },
+  "keywords": [
+    "core-attention",
+    "hybrid-search",
+    "bm25",
+    "embeddings",
+    "rrf",
+    "rag"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/core-attention/core-attention.git",

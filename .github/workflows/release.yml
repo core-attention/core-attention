@@ -1,0 +1,137 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run build, test, pack, and verification without publishing to npm'
+        type: boolean
+        default: true
+      dist_tag:
+        description: 'npm dist-tag (latest or beta)'
+        type: choice
+        default: latest
+        options:
+          - latest
+          - beta
+      skip_github_release:
+        description: 'Skip creating a GitHub Release when publishing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, Verify & Publish (@core-attention/*)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and test workspace
+        run: pnpm check
+
+      - name: Resolve release parameters
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            DRY_RUN="false"
+            if [[ "$TAG" == *-* ]]; then
+              DIST_TAG="beta"
+            else
+              DIST_TAG="latest"
+            fi
+            SKIP_GH_RELEASE="false"
+          else
+            PKG_VER="$(node -p "require('./packages/core/package.json').version")"
+            TAG="v${PKG_VER}"
+            DRY_RUN="${{ inputs.dry_run }}"
+            DIST_TAG="${{ inputs.dist_tag }}"
+            SKIP_GH_RELEASE="${{ inputs.skip_github_release }}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+          echo "dry_run=${DRY_RUN}" >> "$GITHUB_OUTPUT"
+          echo "dist_tag=${DIST_TAG}" >> "$GITHUB_OUTPUT"
+          echo "skip_github_release=${SKIP_GH_RELEASE}" >> "$GITHUB_OUTPUT"
+          echo "Release parameters: tag=${TAG}, dry_run=${DRY_RUN}, dist_tag=${DIST_TAG}"
+
+      - name: Pack all publishable packages
+        run: |
+          mkdir -p release-tarballs
+          pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' pack --pack-destination "$PWD/release-tarballs"
+          ls -la release-tarballs
+
+      - name: Verify packed tarballs
+        run: node scripts/pack-verify.mjs release-tarballs --expect-version "${{ steps.meta.outputs.version }}"
+
+      - name: Upload tarball artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-attention-tarballs-${{ steps.meta.outputs.tag }}
+          path: release-tarballs/*.tgz
+          retention-days: 30
+
+      - name: Publish to npm (dry-run check)
+        if: steps.meta.outputs.dry_run == 'true'
+        run: |
+          echo "Dry-run mode enabled; running pnpm publish --dry-run (no registry writes)."
+          pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' publish --access public --tag "${{ steps.meta.outputs.dist_tag }}" --dry-run --no-git-checks
+
+      - name: Verify NPM_TOKEN secret is configured
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [[ -z "${NPM_TOKEN}" ]]; then
+            echo "::error::NPM_TOKEN repository secret is not set. Create a granular npm publish token for the @core-attention scope and add it as NPM_TOKEN in GitHub repo Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+      - name: Publish packages to npm with provenance
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          pnpm -r --filter '@core-attention/*' --filter '!@core-attention/conformance' publish \
+            --access public \
+            --tag "${{ steps.meta.outputs.dist_tag }}" \
+            --provenance \
+            --no-git-checks
+
+      - name: Create GitHub Release with offline .tgz bundles
+        if: steps.meta.outputs.dry_run != 'true' && steps.meta.outputs.skip_github_release != 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Core Attention ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.dist_tag != 'latest' }}
+          generate_release_notes: true
+          files: release-tarballs/*.tgz

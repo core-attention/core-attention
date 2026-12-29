@@ -489,10 +489,10 @@ export function resolveSettings(
 	const recall = resolveRecall(merged)
 	const ledger = resolveLedger(merged)
 
-	let sessionScope: SessionScope = 'subagent'
+	let sessionScope: SessionScope = 'all'
 	if (merged.sessionScope === 'all' || merged.sessionScope === 'subagent') sessionScope = merged.sessionScope
 	else if (merged.sessionScope !== undefined && merged.sessionScope !== null) {
-		warnings.push(`invalid sessionScope ${JSON.stringify(merged.sessionScope)}; using "subagent"`)
+		warnings.push(`invalid sessionScope ${JSON.stringify(merged.sessionScope)}; using "all"`)
 	}
 
 	const observeOnly = typeof merged.observeOnly === 'boolean' ? merged.observeOnly : false

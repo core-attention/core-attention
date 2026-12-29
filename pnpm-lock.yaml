@@ -32,9 +32,6 @@ importers:
       '@core-attention/core':
         specifier: workspace:*
         version: link:../core
-      '@core-attention/runtime':
-        specifier: workspace:*
-        version: link:../runtime
 
   packages/conformance:
     dependencies:

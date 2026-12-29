@@ -3,6 +3,26 @@
   "version": "0.1.0",
   "description": "DeepSeek Harness adapter for Core Attention: LOD summary pyramid compaction backend, ingress offloading, core memory, and verbatim recall.",
   "license": "SEE LICENSE IN LICENSE",
+  "author": "Core Attention Contributors (jdjingdian)",
+  "homepage": "https://github.com/core-attention/core-attention#readme",
+  "bugs": {
+    "url": "https://github.com/core-attention/core-attention/issues"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "compaction",
+    "core-attention",
+    "context-management"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.3.0-rc.2"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/core-attention/core-attention.git",
