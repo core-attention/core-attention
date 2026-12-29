@@ -65,6 +65,8 @@ declare module '@deepseek-ai/dsh-compaction-basic' {
 	export interface SummaryResult {
 		summary: TextBlock[]
 		rawOutput: TextBlock[]
+		provider?: string
+		model?: string
 		localFold?: boolean
 		[key: string]: unknown
 	}

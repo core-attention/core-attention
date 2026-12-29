@@ -109,6 +109,8 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			return {
 				summary: [{ type: 'text', text }],
 				rawOutput: [{ type: 'text', text }],
+				provider: 'core-attention-local',
+				model: 'offload-preview',
 				localFold: true,
 			}
 		}
@@ -123,6 +125,8 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			return {
 				summary: [{ type: 'text', text: local.text }],
 				rawOutput: [{ type: 'text', text: local.text }],
+				provider: 'core-attention-local',
+				model: 'extractive-fold',
 				localFold: true,
 			}
 		}
