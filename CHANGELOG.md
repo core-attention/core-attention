@@ -2,6 +2,11 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.1.1] - 2026-12-29
+
+- Switched CI publishing to tokenless **npm OIDC Trusted Publishing** (GitHub Actions + Provenance).
+- Synced `@core-attention/cli` `--version` output with workspace release versions.
+
 ## [0.1.0] - 2026-12-29
 
 Initial public release of the `@core-attention/*` monorepo packages:
