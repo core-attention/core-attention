@@ -2,6 +2,19 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.1.2] - 2026-12-30
+
+### Hybrid Embedding & Recall Pipeline
+- **Length-bucketed, padding-aware batching (`@core-attention/retriever-hybrid`)**: sorts pending docs by clipped length and bounds `(chunk.length + 1) × maxDocChars <= maxBatchChars` (defaults: `batchSize = 8`, `maxBatchChars = 24000`, keeping `maxInputChars = 16000` unclipped). Eliminates mixed-length sequence padding blowups on local MLX/PyTorch servers while packing short turns tightly.
+- **Single-flight `activeFlush` lock (`@core-attention/retriever-hybrid`)**: concurrent `search()` calls (e.g. parallel `search_history` tool calls in one assistant step) share one in-flight flush instead of stampeding the embedding endpoint.
+- **Turn/compaction-gated Channel-1 recall (`@core-attention/runtime`)**: `_injectRecallBlock` refreshes only on a new `user/message` or after a compaction/offload transition, removing per-step synchronous embedding stalls during long tool loops.
+- **Cross-lingual salient-outlier `excerpt()` (`@core-attention/runtime`)**: when literal substring matching has zero overlap (e.g. Chinese query hitting an English shard), keeps a 160-char header and surfaces the highest-salience outlier prose/diagnostic passage directly inside `search_history` output.
+- **Skip DSH pruned-copy double indexing (`@core-attention/dsh`)**: maps `compaction/prune` replacement `tool/result` copies to `tool/result/pruned` so `LogIndex` embeds each raw tool output once.
+- **Env overrides (`@core-attention/dsh`)**: added `CORE_ATTENTION_EMBEDDING_BATCH_SIZE`, `CORE_ATTENTION_EMBEDDING_MAX_BATCH_CHARS`, and `CORE_ATTENTION_EMBEDDING_MAX_INPUT_CHARS`.
+
+### Documentation
+- Added standalone Simplified Chinese documentation ([`README.zh-CN.md`](./README.zh-CN.md)) with top-of-page language switchers.
+
 ## [0.1.1] - 2026-12-29
 
 - Switched CI publishing to tokenless **npm OIDC Trusted Publishing** (GitHub Actions + Provenance).
