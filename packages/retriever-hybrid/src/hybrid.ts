@@ -135,6 +135,7 @@ export class HybridRetriever implements Retriever {
 	private readonly apiKey: string
 	private consecutiveFailures = 0
 	private cooldownUntil = 0
+	private activeFlush: Promise<void> | null = null
 
 	constructor(options: HybridRetrieverOptions) {
 		const embedding = options.embedding ?? { baseURL: '', model: '' }
@@ -232,19 +233,25 @@ export class HybridRetriever implements Retriever {
 		this.safeWarn(`hybrid retriever embedding failed; falling back to BM25: ${reason}`)
 	}
 
-	private async flushPending(signal: AbortSignal): Promise<void> {
+	private async drainPendingOnce(signal: AbortSignal): Promise<void> {
 		if (this.pending.size === 0 || this.client === undefined) return
-		const entries = [...this.pending.entries()]
+		// Sort by clipped length so short chat turns pack tightly together while
+		// long tool outputs never incur sequence-padding blowup from mixed batches.
+		const entries = [...this.pending.entries()].sort(
+			(a, b) => Math.min(a[1].length, this.maxInputChars) - Math.min(b[1].length, this.maxInputChars),
+		)
 		let offset = 0
 		while (offset < entries.length) {
 			const chunk: Array<[string, string]> = []
-			let batchChars = 0
+			let maxDocChars = 0
 			while (offset < entries.length && chunk.length < this.batchSize) {
 				const entry = entries[offset]
 				const docChars = Math.min(entry[1].length, this.maxInputChars)
-				if (chunk.length > 0 && batchChars + docChars > this.maxBatchChars) break
+				const nextMax = Math.max(maxDocChars, docChars)
+				const paddedChars = (chunk.length + 1) * nextMax
+				if (chunk.length > 0 && paddedChars > this.maxBatchChars) break
 				chunk.push(entry)
-				batchChars += docChars
+				maxDocChars = nextMax
 				offset += 1
 			}
 			const texts = chunk.map(([, text]) => text)
@@ -258,6 +265,27 @@ export class HybridRetriever implements Retriever {
 				if (this.pending.get(id) !== originalText) continue
 				this.pending.delete(id)
 				this.vectors.set(id, vectors[i])
+			}
+		}
+	}
+
+	/**
+	 * Single-flight flush: concurrent `search()` calls (e.g. parallel tool calls
+	 * in one assistant turn) share the active flush instead of stampeding the
+	 * embedding server with duplicate batches of the same pending documents.
+	 */
+	private async flushPending(signal: AbortSignal): Promise<void> {
+		while (this.pending.size > 0 && this.client !== undefined) {
+			if (this.activeFlush !== null) {
+				await this.activeFlush
+				continue
+			}
+			const run = this.drainPendingOnce(signal)
+			this.activeFlush = run
+			try {
+				await run
+			} finally {
+				if (this.activeFlush === run) this.activeFlush = null
 			}
 		}
 	}

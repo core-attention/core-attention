@@ -297,7 +297,7 @@ test('fuseReciprocalRank and dotProduct basics plus factory', () => {
 	r1.dispose()
 })
 
-test('char-budgeted batching splits large docs without clipping input', async () => {
+test('length-bucketed padded-budget batching packs small docs and isolates large docs without clipping', async () => {
 	const { baseURL, requests } = await startServer(({ res, body }) => sendEmbeddings(res, body.input))
 	const retriever = new HybridRetriever({
 		embedding: { baseURL, model: 'm' },
@@ -306,17 +306,45 @@ test('char-budgeted batching splits large docs without clipping input', async ()
 		maxInputChars: 16000,
 	})
 	retriever.add('big1', 'timeout ' + 'x'.repeat(1200))
-	retriever.add('big2', 'latency ' + 'y'.repeat(1200))
 	retriever.add('small1', 'retry backoff')
+	retriever.add('big2', 'latency ' + 'y'.repeat(1200))
 	retriever.add('small2', 'auth token')
 
 	await retriever.search('timeout', 4)
-	// big1 (1208) -> batch 1 alone; big2 (1208) -> batch 2 alone; small1 + small2 -> batch 3 together; query -> req 4.
+	// Sorted by length: [small1, small2] pack together (2*13 <= 1000); big1 solo (1208); big2 solo (1208); query -> req 4.
 	assert.equal(requests.length, 4)
-	assert.equal(requests[0].body.input.length, 1)
-	assert.equal(requests[0].body.input[0].length, 1208, 'large doc is not clipped below maxInputChars')
-	assert.equal(requests[1].body.input.length, 1)
-	assert.equal(requests[2].body.input.length, 2, 'small docs still pack into one batch')
+	assert.equal(requests[0].body.input.length, 2, 'small docs sort and pack into one tight batch')
+	assert.equal(requests[1].body.input.length, 1, 'large doc runs solo without padding small docs')
+	assert.equal(requests[1].body.input[0].length, 1208, 'large doc is not clipped below maxInputChars')
+	assert.equal(requests[2].body.input.length, 1)
 	assert.deepEqual(requests[3].body.input, ['timeout'])
+	retriever.dispose()
+})
+
+test('single-flight flush prevents duplicate doc embedding on concurrent search() calls', async () => {
+	const { baseURL, requests } = await startServer(({ res, body }) => {
+		// Small delay so concurrent search() calls overlap during the initial flush.
+		setTimeout(() => sendEmbeddings(res, body.input), 25)
+	})
+	const retriever = new HybridRetriever({
+		embedding: { baseURL, model: 'm' },
+		batchSize: 8,
+	})
+	retriever.add('d1', 'latency limit 850ms')
+	retriever.add('d2', 'postgres schema migration')
+	retriever.add('d3', 'retry backoff policy')
+
+	const [r1, r2, r3] = await Promise.all([
+		retriever.search('timeout delay', 3),
+		retriever.search('database sql', 3),
+		retriever.search('resend attempt', 3),
+	])
+	assert.equal(r1[0].id, 'd1')
+	assert.equal(r2[0].id, 'd2')
+	assert.equal(r3[0].id, 'd3')
+	// 1 shared doc batch + 3 query vectors = 4 total HTTP calls (NOT 3 doc batches + 3 queries = 6).
+	const docBatches = requests.filter((r) => r.body.input.length === 3)
+	assert.equal(docBatches.length, 1, 'pending docs must be embedded exactly once across concurrent searches')
+	assert.equal(requests.length, 4)
 	retriever.dispose()
 })

@@ -143,10 +143,25 @@ export class DshSessionLogPort implements SessionLogPort {
 			event.data?.message?.isError === true
 
 		let name = event.data?.name ?? event.data?.toolName ?? event.data?.message?.name
-		if (!name && event.type === 'tool/result' && Array.isArray(event.sourceEventSeqs)) {
+		let isPrunedCopy = false
+		if (event.type === 'tool/result' && Array.isArray(event.sourceEventSeqs)) {
 			for (const srcSeq of event.sourceEventSeqs) {
 				const srcEvent = this._session.eventAt(srcSeq)
-				if (srcEvent?.type === 'tool/call' && srcEvent.data?.name) {
+				if (!srcEvent) continue
+				if (srcEvent.type === 'tool/result') {
+					isPrunedCopy = true
+					if (!name && Array.isArray(srcEvent.sourceEventSeqs)) {
+						for (const grandSeq of srcEvent.sourceEventSeqs) {
+							const grandEvent = this._session.eventAt(grandSeq)
+							if (grandEvent?.type === 'tool/call' && grandEvent.data?.name) {
+								name = grandEvent.data.name
+								break
+							}
+						}
+					}
+					break
+				}
+				if (!name && srcEvent.type === 'tool/call' && srcEvent.data?.name) {
 					name = srcEvent.data.name
 					break
 				}
@@ -155,7 +170,7 @@ export class DshSessionLogPort implements SessionLogPort {
 
 		return {
 			seq,
-			kind: event.type,
+			kind: isPrunedCopy ? 'tool/result/pruned' : event.type,
 			text,
 			name,
 			isError,

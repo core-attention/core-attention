@@ -11,6 +11,7 @@ import {
 	JsonlStore,
 	Ledger,
 	LogIndex,
+	excerpt,
 	protocolText,
 	readHistory,
 	renderHits,
@@ -286,5 +287,69 @@ describe('@core-attention/runtime async retrievers', () => {
 		assert.ok(res.text.includes('alpha-991'))
 
 		await assert.rejects(() => orchestrator.searchHistoryAsync(log, '   '), /non-empty query/)
+	})
+
+	it('skips redundant per-step Channel-1 recall until a new user message or compaction occurs', async () => {
+		let searchCalls = 0
+		const orchestrator = new AttentionOrchestrator({
+			config: { recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {},
+				async search() {
+					searchCalls += 1
+					return [{ id: '0', score: 1.0 }]
+				},
+			}),
+		})
+
+		const events = [{ seq: 0, kind: 'user/message', text: 'initial request' }]
+		const log = makeLog('gate-1', events)
+		const host = {
+			sessionId: 'gate-1',
+			origin: 'subagent',
+			cwd: '/workspace/app',
+			log,
+			classifySurface: () => [{ seq: 0, tokens: 100, kind: 'work', tier: null, type: 'user/message' }],
+			isBalancedBefore: () => true,
+			isBalancedAfter: () => true,
+			injectRecallBlock: () => {},
+			commitSpan: async () => ({}),
+		}
+
+		// Step 1: runs once for initial user message
+		await orchestrator.handlePressure(host)
+		assert.equal(searchCalls, 1)
+
+		// Steps 2 & 3: intermediate tool results arrive with no new user message and no compaction -> skipped
+		events.push({ seq: 1, kind: 'tool/result', name: 'bash', text: 'huge shard 1' })
+		await orchestrator.handlePressure(host)
+		events.push({ seq: 2, kind: 'tool/result', name: 'bash', text: 'huge shard 2' })
+		await orchestrator.handlePressure(host)
+		assert.equal(searchCalls, 1, 'must not re-run Channel-1 recall synchronously on unchanged turn')
+
+		// New user message arrives -> re-triggers once
+		events.push({ seq: 3, kind: 'user/message', text: 'follow-up question' })
+		await orchestrator.handlePressure(host)
+		assert.equal(searchCalls, 2)
+	})
+
+	it('surfaces salient outlier prose in excerpt() on cross-lingual semantic hits with zero literal overlap', () => {
+		const noiseLines = Array.from(
+			{ length: 40 },
+			(_, i) => `{"ts":"2026-12-02T00:${String(i).padStart(2, '0')}:00Z","shard":"shard_001","seq":${i},"latency_ms":42.1}`,
+		)
+		const postmortem =
+			'Postmortem note: the Tokyo database replication backlog occurred when WAL hit 99%; operators failed over to standby-ap-09.'
+		const bigShard = [
+			'=== TELEMETRY SHARD shard_001 / 024 ===',
+			...noiseLines.slice(0, 20),
+			postmortem,
+			...noiseLines.slice(20),
+		].join('\n')
+
+		// Chinese query has zero literal overlap with the English shard.
+		const snippet = excerpt(bigShard, '东京机房数据库同步积压 备用节点')
+		assert.ok(snippet.includes('shard_001'), 'keeps header context')
+		assert.ok(snippet.includes('standby-ap-09'), 'surfaces buried postmortem outlier instead of head-only JSON')
 	})
 })

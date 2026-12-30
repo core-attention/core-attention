@@ -72,6 +72,40 @@ describe('@core-attention/dsh log translation', () => {
 		assert.equal(port.eventAt(1)?.name, 'read_history')
 	})
 
+	it('maps DSH pruned tool/result copies to tool/result/pruned so LogIndex skips double-indexing', () => {
+		const events = [
+			{ type: 'tool/call', data: { name: 'bash', arguments: '{"cmd":"inspect"}' } },
+			{
+				type: 'tool/result',
+				sourceEventSeqs: [0],
+				data: { message: { content: [{ type: 'text', text: 'full 18KB shard payload' }] } },
+			},
+			{ type: 'compaction/prune', data: { shadowedSeqs: [1] } },
+			{
+				type: 'tool/result',
+				sourceEventSeqs: [1],
+				data: { message: { content: [{ type: 'text', text: 'truncated 5KB pruned copy' }] } },
+			},
+		]
+		const fakeSession = {
+			id: 'sess-prune',
+			seq: events.length,
+			surface: { nodes: [3] },
+			eventAt(seq) {
+				return events[seq] ?? null
+			},
+			deriveEventMessage(ev) {
+				return ev.data?.message ?? null
+			},
+			append() {},
+		}
+		const port = new DshSessionLogPort(fakeSession)
+		assert.equal(port.eventAt(1)?.kind, 'tool/result')
+		assert.equal(port.eventAt(1)?.name, 'bash')
+		assert.equal(port.eventAt(3)?.kind, 'tool/result/pruned')
+		assert.equal(port.eventAt(3)?.name, 'bash')
+	})
+
 	it('detects signed/encrypted reasoning blocks without false positives on plain reasoning', () => {
 		assert.equal(hasProtectedReasoningBlocks({ content: [{ type: 'thinking', thinking: 'plain thought' }] }), false)
 		assert.equal(

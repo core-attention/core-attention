@@ -1,5 +1,7 @@
 # Core Attention
 
+[English](./README.md) | [简体中文](./README.zh-CN.md)
+
 Progressive-forgetting attention budget management for AI agent harnesses.
 
 Core Attention treats an agent's context window as a **workbench, not an archive**:

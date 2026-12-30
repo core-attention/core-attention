@@ -95,6 +95,7 @@ export class AttentionOrchestrator {
 
 	private readonly _windows = new Map<string, SessionWindow>()
 	private readonly _recallSignatures = new Map<string, { signature: string }>()
+	private readonly _recallTriggers = new Map<string, { userSeq: number; transitionCount: number }>()
 	private readonly _usageState = new Map<string, { scannedTo: number; records: NormalizedUsage[] }>()
 
 	constructor(options: OrchestratorOptions = {}) {
@@ -214,6 +215,7 @@ export class AttentionOrchestrator {
 		const id = String(sessionId)
 		this._windows.delete(id)
 		this._recallSignatures.delete(id)
+		this._recallTriggers.delete(id)
 		this._usageState.delete(id)
 		this.logIndex.forget(id)
 		this.coreMemory.forget(id)
@@ -563,10 +565,15 @@ export class AttentionOrchestrator {
 
 	private async _injectRecallBlock(host: HarnessHostPort): Promise<void> {
 		try {
-			const query = this._latestUserQuery(host.log)
-			if (!query) return
+			const latest = this._latestUserQuery(host.log)
+			if (!latest) return
+			const win = this.windowFor(host.sessionId)
+			const transitionCount = (win.stats.demotions ?? 0) + (win.stats.merges ?? 0) + (win.stats.offloads ?? 0)
+			const prev = this._recallTriggers.get(host.sessionId)
+			if (prev && prev.userSeq === latest.seq && prev.transitionCount === transitionCount) return
+			this._recallTriggers.set(host.sessionId, { userSeq: latest.seq, transitionCount })
 			await this.logIndex.ensureAsync(host.log)
-			const hits = await this.logIndex.searchAsync(host.log, query, this.settings.recall.injectTopK)
+			const hits = await this.logIndex.searchAsync(host.log, latest.text, this.settings.recall.injectTopK)
 			const signature = recallSignature(hits)
 			if (!shouldWriteRecallBlock({ signature, current: this._recallSignatures.get(host.sessionId) })) return
 			const text = renderRecallBlock(hits, this.settings.recall.maxBlockTokens, estimateTokens)
@@ -578,12 +585,12 @@ export class AttentionOrchestrator {
 		}
 	}
 
-	private _latestUserQuery(log: SessionLogPort): string {
+	private _latestUserQuery(log: SessionLogPort): { seq: number; text: string } | null {
 		for (let seq = log.length - 1; seq >= 0; seq -= 1) {
 			const event = log.eventAt(seq)
-			if (event?.kind === 'user/message' && event.text) return event.text
+			if (event?.kind === 'user/message' && event.text) return { seq, text: event.text }
 		}
-		return ''
+		return null
 	}
 
 	private async _scanOffloads(

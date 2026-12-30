@@ -245,7 +245,72 @@ export class LogIndex {
 	}
 }
 
-/** Build a bounded excerpt centred on the first query-term occurrence. */
+const SALIENT_DIAGNOSTIC_RE =
+	/\b(error|fail|failed|exception|fatal|panic|critical|timeout|deadlock|root\s+cause|postmortem|incident|hotfix|rollback|resolved|mitigated|warning|constraint|invariant|summary|note):?/i
+
+function lineShape(trimmed: string): 'json' | 'log' | 'prose' {
+	if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+		return 'json'
+	}
+	if (/^(\d{4}-\d{2}-\d{2}|\[\d|INFO\b|DEBUG\b|TRACE\b|===|---)/.test(trimmed)) {
+		return 'log'
+	}
+	return 'prose'
+}
+
+/**
+ * Locate the highest-salience outlier/prose line offset inside a long document
+ * when literal query-term matching found no hit (e.g. cross-lingual or semantic
+ * vector matches over repetitive JSON/log tool output). Returns -1 when the
+ * document has no clear outlier line so callers fall back to a head preview.
+ */
+function findSalientLineOffset(text: string): number {
+	const rawLines = text.split('\n')
+	if (rawLines.length < 6) return -1
+
+	const records: Array<{ offset: number; trimmed: string; shape: 'json' | 'log' | 'prose' }> = []
+	const shapeCounts = { json: 0, log: 0, prose: 0 }
+	let offset = 0
+	for (let i = 0; i < rawLines.length; i += 1) {
+		const line = rawLines[i]
+		const trimmed = line.trim()
+		if (trimmed.length >= 24) {
+			const shape = lineShape(trimmed)
+			shapeCounts[shape] += 1
+			records.push({ offset, trimmed, shape })
+		}
+		offset += line.length + 1
+	}
+
+	const total = records.length
+	if (total < 6) return -1
+
+	const dominantShape =
+		shapeCounts.json >= total * 0.5 ? 'json' : shapeCounts.log >= total * 0.5 ? 'log' : null
+
+	let bestOffset = -1
+	let bestScore = 0
+	for (let i = 2; i < records.length; i += 1) {
+		const rec = records[i]
+		// Skip lines already visible inside the head preview.
+		if (rec.offset < 180) continue
+		let score = 0
+		if (dominantShape !== null && rec.shape !== dominantShape) {
+			score += rec.shape === 'prose' ? 6 : 3
+		}
+		if (SALIENT_DIAGNOSTIC_RE.test(rec.trimmed)) {
+			score += 3
+		}
+		if (score > bestScore) {
+			bestScore = score
+			bestOffset = rec.offset
+		}
+	}
+
+	return bestScore >= 5 ? bestOffset : -1
+}
+
+/** Build a bounded excerpt centred on the first query-term occurrence, or the most salient outlier passage on semantic/cross-lingual hits. */
 export function excerpt(text: string, query: string): string {
 	if (text.length <= EXCERPT_CHARS) return text
 	const lowered = text.toLowerCase()
@@ -255,9 +320,20 @@ export function excerpt(text: string, query: string): string {
 		const found = lowered.indexOf(term)
 		if (found !== -1 && (at === -1 || found < at)) at = found
 	}
-	if (at === -1) return `${text.slice(0, EXCERPT_CHARS)}…`
-	const start = Math.max(0, at - Math.floor(EXCERPT_CHARS / 3))
-	return `${start > 0 ? '…' : ''}${text.slice(start, start + EXCERPT_CHARS)}…`
+	if (at !== -1) {
+		const start = Math.max(0, at - Math.floor(EXCERPT_CHARS / 3))
+		return `${start > 0 ? '…' : ''}${text.slice(start, start + EXCERPT_CHARS)}…`
+	}
+	const anchor = findSalientLineOffset(text)
+	if (anchor > 0) {
+		const headBudget = 160
+		const bodyBudget = Math.max(200, EXCERPT_CHARS - headBudget - 5)
+		const start = Math.max(headBudget, anchor - Math.floor(bodyBudget / 6))
+		const head = text.slice(0, headBudget).trimEnd()
+		const body = text.slice(start, start + bodyBudget)
+		return `${head}\n…\n${body}${start + bodyBudget < text.length ? '…' : ''}`
+	}
+	return `${text.slice(0, EXCERPT_CHARS)}…`
 }
 
 /** Render search hits as text output for `search_history`. */
