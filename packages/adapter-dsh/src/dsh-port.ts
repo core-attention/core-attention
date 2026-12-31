@@ -55,7 +55,7 @@ export function classifyDshSurface(
 				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload', hasProtectedReasoning })
 				continue
 			}
-			if (isCompactCheckpointSource(message.source)) {
+			if (message.source !== undefined && message.source !== null && isCompactCheckpointSource(message.source)) {
 				nodes.push({
 					seq,
 					tokens,

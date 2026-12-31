@@ -1,6 +1,6 @@
 {
   "name": "@core-attention/retriever-hybrid",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Zero-dependency BM25 + OpenAI-compatible embedding hybrid retriever with RRF fusion and fail-open fallback for Core Attention.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Core Attention Contributors (jdjingdian)",

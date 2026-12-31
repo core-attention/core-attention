@@ -2,6 +2,13 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.2.2] - 2026-12-31
+
+### DSH 0.4 Compatibility Fixes
+- Fixed the settings page and runtime status pill failing to register in DSH 0.4 (`0.4.0-rc.2`): the client entry read `ctx.configForms` as a property before the service was injected, which Cordis 4 rejects for undeclared services and aborted `apply()`. It now uses the injection-free `ctx.get('configForms')` accessor first with a guarded property fallback.
+- Fixed `Cannot read properties of undefined (reading 'kind')` on DSH 0.4 sessions: `classifyDshSurface` now guards `message.source` before calling `isCompactCheckpointSource`, and the synthetic grounding user message now carries `source: { kind: 'user' }` for DSH 0.4 `recentMessages()`.
+- Added client bundle apply regression tests covering DSH 0.4's throwing Cordis service proxy and the safe `get('configForms')` path.
+
 ## [0.2.1] - 2026-12-31
 
 ### Packaging Fix

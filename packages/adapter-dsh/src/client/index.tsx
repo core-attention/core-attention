@@ -112,8 +112,26 @@ async function copyToClipboard(text: string): Promise<boolean> {
 }
 
 function configFormsOf(scope: ClientScope): ConfigFormsServiceLike | undefined {
-	const candidate = (scope.configForms ?? scope.get?.('configForms')) as ConfigFormsServiceLike | undefined
-	if (candidate !== undefined && candidate !== null && typeof candidate.get === 'function') return candidate
+	// Cordis 4 proxies service properties and throws when an undeclared service
+	// is read through property access (`ctx.configForms` without inject). Use
+	// the injection-free `get()` accessor first and keep property access as a
+	// guarded fallback for lightweight/plain test hosts.
+	let candidate: unknown
+	try {
+		if (typeof scope.get === 'function') candidate = scope.get('configForms')
+	} catch {
+		candidate = undefined
+	}
+	if (candidate === undefined || candidate === null) {
+		try {
+			candidate = scope.configForms
+		} catch {
+			candidate = undefined
+		}
+	}
+	if (candidate !== undefined && candidate !== null && typeof (candidate as ConfigFormsServiceLike).get === 'function') {
+		return candidate as ConfigFormsServiceLike
+	}
 	return undefined
 }
 

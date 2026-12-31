@@ -440,6 +440,9 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 								anchors,
 						},
 					],
+					// DSH 0.4 compaction-basic's recentMessages() reads message.source.kind;
+					// synthetic user messages must carry a valid source.
+					source: { kind: 'user' },
 				}
 				effectiveInput = {
 					...input,

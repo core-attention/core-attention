@@ -18,7 +18,7 @@ import { formatInspectionReport, parseLedgerFile, summarizeLedger } from './insp
 import type { LedgerRecord } from './inspect.js'
 import { formatReplayReport, replayLedger } from './replay.js'
 
-export const CLI_VERSION = '0.2.1'
+export const CLI_VERSION = '0.2.2'
 
 /** Output sinks for {@link runCli}. Defaults to `process.stdout` / `process.stderr`. */
 export interface CliIO {
