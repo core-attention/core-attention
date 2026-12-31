@@ -29,7 +29,7 @@
   - 缓存命中率与 `cacheReadTokens/inputTokens`、请求数；
   - 本会话统计：demotions/merges/localFolds/llmFolds/offloads、declined 合计或主要拒绝原因；
   - Core Memory 只读预览（无内容显示空态；长文限高滚动或截断）；
-  - 控制：`暂停压缩 / 恢复压缩` 开关（调用 `/session-control` `freeze`/`unfreeze`）；`临时预设` 选择（默认=清除覆盖 / fusion / tight / observe，调用 `set-preset`/`clear-preset`），标注"仅当前会话，不改全局配置"；
+  - 控制：`暂停压缩 / 恢复压缩` 开关（调用 `/session-control` `freeze`/`unfreeze`）；`临时预设` 选择（跟随全局 / tight / fusion 隐含于全局 / long / ultra，调用 `set-preset`/`clear-preset`；不包含 observe 模式，暂停用 Freeze），标注"仅当前会话，不改全局配置"；
   - `打开 Core Attention 设置` 链接（`pluginNavigation.openBundle('@core-attention/dsh')` 可选，不可用则隐藏或打开插件页失败提示）。
 - R5 交互与可访问性：胶囊为原生 button，`aria-haspopup="dialog"`、`aria-expanded`、可访问名称含用量与命中率；浮层 `role="dialog"` + 标题关联；打开时焦点移入浮层（或首个可用控件），Esc 关闭并焦点归还胶囊，点击外部关闭；Tab 不逃出（或至少顺序合理，用简单 focus trap 或可访问 modal 语义）；控制按钮禁用期间保留尺寸并标注进行中。
 - R6 错误与边界：session 不存在/已结束（`available:false`）时胶囊显示 `—`/不显示数值并可提示不可用；请求失败显示重试；Freeze 失败回滚 UI 状态并显示原因；临时预设非法值防御；Core Memory 长文本/包含换行安全渲染（纯文本，不执行 HTML）。
