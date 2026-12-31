@@ -3,7 +3,7 @@
   "name": "dsh-settings-backend",
   "title": "DSH 配置模型、debug 日志与宿主 API",
   "description": "扩展 @core-attention/dsh 配置 schema（含 debug、更新通道等），实现 debug JSONL 记录、Embedding 探活、更新检查、存储统计与会话控制等宿主 API。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": "dsh",
@@ -11,7 +11,7 @@
   "creator": "jdjingdian",
   "assignee": "jdjingdian",
   "createdAt": "2026-12-31",
-  "completedAt": null,
+  "completedAt": "2026-12-31",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "12-31-dsh-settings-center",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "spec sync skipped at archive (--skip-spec-sync)",
   "meta": {}
 }

@@ -17,11 +17,12 @@ debug: z.object({
 }),
 update: z.object({
   channel: z.string(),               // 'latest' | 'beta'
-  autoCheck: z.boolean(),
+  autoCheck: z.boolean(),            // 默认 true：每日低频检查
   registry: z.string(),
 }),
 ui: z.object({
   showStatusPill: z.boolean(),
+  settingsMode: z.string(),          // 'simple' | 'advanced'
 }),
 ```
 
@@ -31,14 +32,26 @@ ui: z.object({
 
 ### 1.2 core settings 解析（`packages/core/src/settings.ts`）
 
+- **预设档位重构**（对应父设计 §2.1）：
+  - `PresetName` 扩展：`'fusion' | 'tight' | 'long' | 'ultra' | 'observe'`（`observe` 仅作兼容别名）。
+  - `PRESETS` 定义完整窗口 profile（冻结对象）：
+    - `tight`: `{ window: { coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 } }` → 45,056;
+    - `fusion`: `{ window: { coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 } }` → 90,112;
+    - `long`: `{ window: { coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 } }` → 172,032;
+    - `ultra`: `{ window: { coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 } }` → 245,760;
+    - `observe`: `{ observeOnly: true }`（兼容旧配置；若同时传 `preset: observe`，`resolvePresetName` 可保留字符串或归一化为 `fusion + observeOnly: true`，需在测试中明确；建议保留 `preset: 'observe'` 兼容但 UI 不再展示该档位）。
+  - 优先级仍为 explicit config > env > preset > default；`PRESETS.fusion` 为完整 profile 后，默认无显式 window 配置时 cap = 90,112。
+  - `cordis.patch.yml` 移除 `window.*` 与 `observeOnly` 显式值（由后端任务修改），避免覆盖 preset；若显式配置了任意 `window.*`，解析结果标记 `windowOverridden: true`（新增到 `ResolvedSettings` 供 Host/UI 显示"自定义窗口"）。
+  - 旧测试中 `TIGHT_CAP = 139264` 等按新 profile 更新；新增 4 档 cap 断言与显式覆盖测试。
 - `ResolvedSettings` 新增：
   ```ts
   debug: { enabled: boolean; level: 'summary'|'verbose'; events: string[]; includeContent: boolean; maxPreviewChars: number; path: string; maxBytes: number; rotateKeep: number }
   update: { channel: 'latest'|'beta'; autoCheck: boolean; registry: string }
-  ui: { showStatusPill: boolean }
+  ui: { showStatusPill: boolean; settingsMode: 'simple'|'advanced' }
+  windowOverridden?: boolean
   ```
-- 默认值：debug off / summary / 全部类别 / includeContent false / 200 / '' / 8MiB / 2；update latest / false / ''；ui showStatusPill true。
-- 非法值 fallback 并写 `warnings`（沿用现有风格）；`events` 过滤未知类别、去重；`level` 仅接受 summary/verbose；`channel` 仅 latest/beta；数字非负/整数校验。
+- 默认值：debug off / summary / 全部类别 / includeContent false / 200 / '' / 8MiB / 2；update latest / **autoCheck true** / ''；ui showStatusPill true / settingsMode `simple`。
+- 非法值 fallback 并写 `warnings`（沿用现有风格）；`events` 过滤未知类别、去重；`level` 仅接受 summary/verbose；`channel` 仅 latest/beta；`settingsMode` 仅 simple/advanced；数字非负/整数校验。
 - 环境变量加入 `ENV` 映射并在 `parseEnv` 读取：
   - `CORE_ATTENTION_DEBUG`（boolean）→ `debug.enabled`
   - `CORE_ATTENTION_DEBUG_LEVEL` → `debug.level`
@@ -46,18 +59,29 @@ ui: z.object({
   - `CORE_ATTENTION_DEBUG_INCLUDE_CONTENT` → `debug.includeContent`
   - `CORE_ATTENTION_DEBUG_MAX_BYTES` / `CORE_ATTENTION_DEBUG_ROTATE_KEEP`
   - `CORE_ATTENTION_UPDATE_CHANNEL` → `update.channel`
+  - `CORE_ATTENTION_UPDATE_AUTO_CHECK` → `update.autoCheck`
   - `CORE_ATTENTION_UI_SHOW_STATUS_PILL` → `ui.showStatusPill`
+  - `CORE_ATTENTION_UI_SETTINGS_MODE` → `ui.settingsMode`
 - 显式 config > env > preset > default 的既有优先级不变。
-- 新增测试：默认值、显式/ env 覆盖、非法值 warnings、events 过滤、与现有字段无冲突。
+- 新增测试：默认值、显式/ env 覆盖、非法值 warnings、events 过滤、4 档 profile cap、`windowOverridden`、`preset: observe` 兼容、与现有字段无冲突。
 
-### 1.3 volatile 解包与保存生效
+### 1.3 volatile 解包与热重载
 
-- `adapter-dsh/src/engine.ts` 构造前递归解包 config：若值对象含 `.get()` 函数（Volatile ref）则调用 `.get()`；对 plain object/array 递归。
-- 另外暴露一个 `readConfig(config)` 辅助，用于 Host 路由动态读取 `debug`/`update`/`ui` 当前值（如果宿主提供 volatile 更新）；若 `config` 是普通对象则直接读。
-- **生效语义**（与父设计一致）：
-  - `debug`：DebugSink 持有一个 `getDebugSettings()` 回调（每次写记录时读取当前值）而不是只在构造时快照；因此保存后新记录按新级别/开关工作（若 DSH 把 config 作为 volatile 更新引用；若宿主不触发更新，则下次插件重载生效）。
-  - `update`/`ui`：路由/设置页读取最新值；客户端卡片 `ui.showStatusPill` 通过 configForms 快照即时响应。
-  - 核心配置（`preset`/`window`/`guards`/`offload`/`recall`/`ledger`/`storage`/`sessionScope`/`disabledWorkspaces`）：沿用插件构造时解析；在 README/设置页提示保存后重载插件生效（用户确认问题 4 后如要求热更新再扩展）。
+- `adapter-dsh/src/engine.ts` 构造前递归解包 config：若值对象含 `.get()` 函数（Volatile ref）则调用 `.get()`；对 plain object/array 递归。另保留 config 引用/读取函数供后续重新解析。
+- **热重载（默认）**：
+  - 监听 `ctx.on('loader/volatile-update', ...)`（若宿主版本触发；同时可在配置保存后的 settings/document-updated 或手动 `/status` 时检测配置差异）；重新解析 `resolveSettings(unwrapConfig(config), env)`。
+  - 调用 `orchestrator.reconfigure(newSettings)`（见 §2.5）热应用；重建 retriever factory（embedding 变化时）并交给 orchestrator 更新；
+  - 同步 DebugLog 的 live settings（`getSettings` 回调返回最新 settings.debug）与 UpdateChecker 的配置读取；
+  - Diff 当前配置与上一次生效配置，生成 `requiresReload: string[]`：预期全部核心字段可热应用空数组；若某字段无法热应用（如运行上下文不支持重建的服务级项），记录字段路径+原因并通过 `/status` 返回给 UI 提示，同时日志 warn。
+  - 配置更新失败时保留旧配置继续运行（fail-open）并记录 warning，不抛断插件。
+- **`AttentionOrchestrator.reconfigure(settings)` 设计（§2.5）**：
+  - 将 `settings`、`guards`、`offload` 改为可变字段或内部 `_settings`；更新 `plan`（所有现存 SessionWindow 的 `plan` 引用同步更新，保留统计）；更新 `coreMemory.maxTokens`（将该字段改为可变或新增 `setMaxTokens`）；
+  - `recall` 非 embedding 字段直接更新；embedding 变化通过 `retrieverFactory` 回调/方法替换 `LogIndex` 的 retriever 工厂并清空或惰性失效已有 retriever/向量缓存；
+  - `ledger` 变化：重建 `Ledger`/`JsonlStore`（enabled/path/maxBytes/rotateKeep），保留已有内存统计或迁移；释放旧 store；
+  - `sessionScope`/`disabledWorkspaces`/`observeOnly`/`auto`/`localFold` 读取最新字段；
+  - 不重建 orchestrator 对象，避免丢失 per-session windows/usage/cache/logIndex 状态；
+  - 单测锁定：修改 window cap 后下一次 `handlePressure`/`windowSnapshot` 使用新值；已有会话 transitions 统计保留；embedding 变更后检索使用新 retriever；ledger path 变更后新记录写新文件；返回/记录无法热应用的字段（若有）。
+- 其他宿主未提供 volatile 更新事件时：`/status` 可返回当前已生效配置；设置页在保存后通过 `/status` 对比并提示需完整重载（如发生）。
 
 ## 2. DebugLog 设计（`packages/runtime/src/debug-log.ts`）
 
@@ -161,15 +185,17 @@ export class DebugLog {
 - **`/update/check`**：
   - `channel` 默认读当前配置（`update.channel`），校验 latest/beta（也接受 `stable`→`latest` 归一化）；`registry` 默认当前配置或 `https://registry.npmjs.org`；规范化去掉末尾 `/`。
   - `GET {registry}/@core-attention%2Fdsh`，`accept: application/json`，`AbortSignal.timeout(8000)`；读 `dist-tags[channel]`；版本比较用 semver-like 实现（仓库无 semver 依赖；可写简单比较器支持 `x.y.z` 与 prerelease，或比较 `latest` 即可：有 `latest` 且 != current 即 updateAvailable；建议实现轻量版本比较测试）。返回 `releaseUrl = https://github.com/core-attention/core-attention/releases/tag/v${latest}`（去掉已有 v）。
-  - 缓存：内存 Map keyed registry+channel，成功 TTL 1h，失败 TTL 30s；`ctx.effect` 清理 timers/无定时器也可。失败返回 `{ ok:true, value:{ currentVersion, channel, latestVersion:null, updateAvailable:null, checkedAt, error:{code,message} } }` 还是 `ok:false`？建议业务失败返回 `ok:true` + `error` 字段，让 UI 显示可恢复错误；HTTP 传输层失败才 `ok:false`。与设计一致即可。
+  - 缓存：内存 Map keyed registry+channel，成功 TTL 24h，失败 TTL 30s；默认开启每日低频后台检查（`update.autoCheck: true`）：启动后随机延迟（如 30s–5min）触发一次，之后每 24h 一次（带 jitter），结果写入缓存供 `/update/check` 或 `/status` 读取；检查失败静默（warn 日志），绝不抛到主流程；**只查询版本，绝不下载/替换**。
+  - `ctx.effect` 清理定时器；定时器 `unref()` 避免阻止进程退出。
+  - 失败返回 `{ ok:true, value:{ currentVersion, channel, latestVersion:null, updateAvailable:null, checkedAt, error:{code,message} } }`，让 UI 显示可恢复错误；HTTP 传输层失败才 `ok:false`。与设计一致即可。
 - **`/storage/stats`**：解析 ledger.path（空=memory）、debug 解析路径；`statSync` 容错；返回 bytes/存在性；debug 行数可以不数或快速统计（大文件不读；可返回 undefined/省略）；不创建目录/文件。
 - **`/debug/tail`**：读文件尾部（最多读最后 ~512KB，按行分割取最后 N 行）；文件不存在返回空数组；每行原样字符串；不抛错。
 - **`/debug/clear`**：若文件存在，清空内容（保留轮转文件也可删除；建议 truncate 当前文件并保留 `.1..N` 或全部 unlink；语义在 UI 说明"清空当前调试日志"）；幂等。
 
 ## 5. 测试与验证
 
-- core：`packages/core/tests/settings.test.mjs` 增加 debug/update/ui 默认/覆盖/非法值/环境变量。
-- runtime：新增 `packages/runtime/tests/debug-log.test.mjs`（关闭零写入、轮转、脱敏、preview、写失败不抛）；`runtime.test.mjs` 或新文件覆盖 orchestrator debug 事件、freeze/override。
-- adapter：`packages/adapter-dsh/tests/adapter.test.mjs` 增加 config schema 描述/解包、embedding test server、update mock（可 stub fetch）、storage/debug 文件、session 状态/控制（fake session + 直接调用导出 handler 或轻量 Route 注册 mock）。
+- core：`packages/core/tests/settings.test.mjs` 增加 debug/update/ui 默认/覆盖/非法值/环境变量；4 档预设 cap、`windowOverridden`、`preset: observe` 兼容。
+- runtime：新增 `packages/runtime/tests/debug-log.test.mjs`（关闭零写入、轮转、脱敏、preview、写失败不抛）；`runtime.test.mjs` 或新文件覆盖 orchestrator debug 事件、freeze/override、`reconfigure` 热更新与资源释放。
+- adapter：`packages/adapter-dsh/tests/adapter.test.mjs` 增加 config schema 描述/解包、embedding test server、update mock（可 stub fetch、每日检查定时器可注入 fake now/setTimeout）、storage/debug 文件、session 状态/控制（fake session + 直接调用导出 handler 或轻量 Route 注册 mock）、配置更新监听→reconfigure→requiresReload。
 - 验证命令：`pnpm --filter @core-attention/core build && pnpm --filter @core-attention/core test`；runtime、dsh 同理；最后 `pnpm check`。
-- 手动：在隔离 profile 中启动 DSH，确认关闭 debug 不创建文件；开启后 `~/.dsh/storages/core-attention/debug.jsonl` 有记录；路由用 curl/浏览器验证。
+- 手动：在隔离 profile 中启动 DSH，确认关闭 debug 不创建文件；开启后 `~/.dsh/storages/core-attention/debug.jsonl` 有记录；修改窗口/召回配置后无需重载即生效（或看到 requiresReload 提示）；路由用 curl/浏览器验证。

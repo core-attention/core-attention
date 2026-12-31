@@ -20,12 +20,12 @@
 
 - 新增 `debug`：`enabled`(false)、`level`(`summary`|`verbose`，默认 `summary`)、`events`(类别数组，默认全部)、`includeContent`(false)、`maxPreviewChars`(200)、`path`(''=DSH 默认存储路径)、`maxBytes`(8388608)、`rotateKeep`(2)。
 - 新增 `update`：`channel`(`latest`|`beta`，默认 `latest`)、`autoCheck`(**默认 `true`**，每日一次低频后台检查，带随机延迟与 24h 缓存)、`registry`('')。
-- 新增 `ui`：`showStatusPill`(true)。
-- 预设档位（见父任务设计 §2.1）：`tight` / `fusion` / `long` / `ultra` 均为完整窗口 profile；`observeOnly` 独立开关；兼容旧 `preset: observe`（映射为 `observeOnly: true`，预设名归一化）；`auto` 暂缓。
+- 新增 `ui`：`showStatusPill`(true)、`settingsMode`(`simple` | `advanced`，默认 `simple`)。
+- 预设档位（见父任务设计 §2.1）：`tight` / `fusion` / `long` / `ultra` 均为完整窗口 profile，Core 按 4K/8K/16K/32K 递增、HEAVY/MID 收敛、Work 增大（tight 45,056 / fusion 90,112 / long 172,032 / ultra 245,760）；`observeOnly` 独立开关；兼容旧 `preset: observe`（映射为 `observeOnly: true`，预设名归一化）；`auto` 暂缓。
   - 修复 `cordis.patch.yml` 显式 `window.*` / `observeOnly` 覆盖预设的问题：patch 不再写这些字段，只保留 `preset: fusion` 等非窗口项；`PRESETS.fusion` 定义为 90K 完整 profile；用户显式覆盖窗口字段时仍按显式优先。
 - 保持现有其他配置字段行为不变。
 - 配置字段带 `.description()`；`configSchema` 兼容不支持 `.volatile()` 的 schemastery；Host 侧解析前解包 volatile 引用（含嵌套）。
-- 环境变量（可选，沿用现有 `CORE_ATTENTION_*` 风格）：`CORE_ATTENTION_DEBUG`、`CORE_ATTENTION_DEBUG_LEVEL`、`CORE_ATTENTION_DEBUG_PATH`、`CORE_ATTENTION_DEBUG_INCLUDE_CONTENT`、`CORE_ATTENTION_DEBUG_MAX_BYTES`、`CORE_ATTENTION_DEBUG_ROTATE_KEEP`、`CORE_ATTENTION_UPDATE_CHANNEL`、`CORE_ATTENTION_UPDATE_AUTO_CHECK`、`CORE_ATTENTION_UI_SHOW_STATUS_PILL`。
+- 环境变量（可选，沿用现有 `CORE_ATTENTION_*` 风格）：`CORE_ATTENTION_DEBUG`、`CORE_ATTENTION_DEBUG_LEVEL`、`CORE_ATTENTION_DEBUG_PATH`、`CORE_ATTENTION_DEBUG_INCLUDE_CONTENT`、`CORE_ATTENTION_DEBUG_MAX_BYTES`、`CORE_ATTENTION_DEBUG_ROTATE_KEEP`、`CORE_ATTENTION_UPDATE_CHANNEL`、`CORE_ATTENTION_UPDATE_AUTO_CHECK`、`CORE_ATTENTION_UI_SHOW_STATUS_PILL`、`CORE_ATTENTION_UI_SETTINGS_MODE`。
 - 热重载：Host 监听 DSH 配置更新事件（`loader/volatile-update` / 设置保存），重新解析配置并调用 `orchestrator.reconfigure(newSettings)` 热应用；无法热应用的字段返回 `requiresReload` 列表供 UI 提示，绝不静默失效。
 
 ### Debug JSONL
@@ -59,7 +59,7 @@
 ## 验收标准
 
 - [ ] `resolveSettings` 对新增 `debug/update/ui` 字段与 4 档预设 profile（tight/fusion/long/ultra）有默认值、显式配置/环境变量优先级与非法值 fallback；`observe` 旧预设兼容映射到 `observeOnly`；单测覆盖（`packages/core/tests/settings.test.mjs`）。
-- [ ] 预设修复：默认（`cordis.patch.yml` 无显式 window/observeOnly）下 `preset=fusion` 得到 90,112 tokens；切 `tight` 得到 45,056；`long` 得到 172,032；`ultra` 得到 245,760；显式 `window.*` 仍优先且产生"自定义窗口"可识别状态。
+- [ ] 预设修复：默认（`cordis.patch.yml` 无显式 window/observeOnly）下 `preset=fusion` 得到 90,112 tokens；切 `tight` 得到 45,056（Core 4K/HEAVY 4K/MID 4K/Work 32K）；`long` 得到 172,032（Core 16K/HEAVY 32K/MID 16K/Work 104K）；`ultra` 得到 245,760（Core 32K/HEAVY 32K/MID 16K/Work 160K）；显式 `window.*` 仍优先且产生"自定义窗口"可识别状态。
 - [ ] `DebugLog` 单测覆盖：默认关闭零写入；轮转；密钥/内容脱敏；`includeContent=false/true` 行为；写入失败不抛异常。
 - [ ] Orchestrator 单测覆盖：debug 记录包含 window/decision/transition/recall/offload 等；session freeze 后 `handlePressure` 不产生 surface 修改/迁移并可恢复；临时预设只影响指定 session 且清除后恢复全局 plan。
 - [ ] 热重载单测覆盖：`reconfigure` 后 plan/guards/offload/recall/embedding/ledger/debug 等下一次调用即按新配置生效；已有会话统计保留；旧 retriever/ledger/sink 资源释放；无法热应用的字段返回 `requiresReload`。
