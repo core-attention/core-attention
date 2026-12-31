@@ -2,6 +2,12 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.2.1] - 2026-12-31
+
+### Packaging Fix
+- Fixed the published `@core-attention/dsh@0.2.0` package missing `dist/client.js` (the workspace root `pnpm build` only ran `tsc -b` and did not invoke the client bundler), which caused the settings page and runtime status pill not to appear after installation.
+- Root `pnpm build` now runs the adapter-dsh `build:client` step; `scripts/pack-verify.mjs` now requires a valid `dist/client.js`, the `./client` export, and `dsh.client.platform: "web"` in the packed tarball.
+
 ## [0.2.0] - 2026-12-31
 
 ### DSH Settings Page & Runtime Status Pill
