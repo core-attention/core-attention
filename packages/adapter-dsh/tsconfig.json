@@ -5,6 +5,7 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
+  "exclude": ["src/client/index.tsx", "src/client/components/**"],
   "references": [
     { "path": "../core" },
     { "path": "../retriever-hybrid" },

@@ -11,8 +11,69 @@ import { DshSessionLogPort } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
 import type CoreAttentionDshEngine from './engine.js'
 
-export function searchHistoryTool(orchestrator: AttentionOrchestrator, options: { topK?: number } = {}): unknown {
-	const topK = options.topK ?? orchestrator.settings.recall.topK
+export interface ToolDebugEvent {
+	name: string
+	ok: boolean
+	durationMs: number
+	sessionId?: string
+	hits?: number
+	seqs?: number
+	tokens?: number
+	error?: string
+}
+
+export type ToolObserver = (event: ToolDebugEvent) => void
+
+function safeObserve(observer: ToolObserver | undefined, event: ToolDebugEvent): void {
+	if (typeof observer !== 'function') return
+	try {
+		observer(event)
+	} catch {
+		// Tool debug observers must never affect tool execution.
+	}
+}
+
+function errorText(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error)
+	return message.slice(0, 200)
+}
+
+async function observeTool<T>(
+	name: string,
+	observer: ToolObserver | undefined,
+	exec: { agent?: { session?: DshSession } } | undefined,
+	run: () => T | Promise<T>,
+	summarize: (value: T) => Partial<ToolDebugEvent> = () => ({}),
+): Promise<T> {
+	const startedAt = Date.now()
+	const session = exec?.agent?.session
+	const sessionId = session?.id !== undefined && session?.id !== null ? String(session.id) : undefined
+	try {
+		const value = await run()
+		safeObserve(observer, {
+			name,
+			ok: true,
+			durationMs: Math.max(0, Date.now() - startedAt),
+			...(sessionId !== undefined ? { sessionId } : {}),
+			...summarize(value),
+		})
+		return value
+	} catch (error) {
+		safeObserve(observer, {
+			name,
+			ok: false,
+			durationMs: Math.max(0, Date.now() - startedAt),
+			...(sessionId !== undefined ? { sessionId } : {}),
+			error: errorText(error),
+		})
+		throw error
+	}
+}
+
+export function searchHistoryTool(
+	orchestrator: AttentionOrchestrator,
+	options: { topK?: number; onDebug?: ToolObserver } = {},
+): unknown {
 	return defineTool({
 		name: 'search_history',
 		description:
@@ -37,9 +98,20 @@ export function searchHistoryTool(orchestrator: AttentionOrchestrator, options: 
 			render: (_args: unknown, value: { text: string }) => [{ type: 'text', text: String(value.text) }],
 		},
 		async execute(args: { query?: string }, exec: { agent?: { session?: DshSession } }) {
-			const session = exec.agent?.session
-			if (!session) throw new Error('search_history requires an active session (exec.agent was undefined)')
-			return await orchestrator.searchHistoryAsync(new DshSessionLogPort(session), String(args.query ?? ''), topK)
+			return await observeTool(
+				'search_history',
+				options.onDebug,
+				exec,
+				async () => {
+					const session = exec.agent?.session
+					if (!session) throw new Error('search_history requires an active session (exec.agent was undefined)')
+					const query = String(args.query ?? '')
+					return options.topK === undefined
+						? await orchestrator.searchHistoryAsync(new DshSessionLogPort(session), query)
+						: await orchestrator.searchHistoryAsync(new DshSessionLogPort(session), query, options.topK)
+				},
+				(value: { hits?: number }) => ({ hits: typeof value?.hits === 'number' ? value.hits : 0 }),
+			)
 		},
 		presentCall(args: { query?: string }) {
 			return {
@@ -52,7 +124,10 @@ export function searchHistoryTool(orchestrator: AttentionOrchestrator, options: 
 	})
 }
 
-export function readHistoryTool(orchestrator: AttentionOrchestrator): unknown {
+export function readHistoryTool(
+	orchestrator: AttentionOrchestrator,
+	options: { onDebug?: ToolObserver } = {},
+): unknown {
 	return defineTool({
 		name: 'read_history',
 		description:
@@ -87,15 +162,23 @@ export function readHistoryTool(orchestrator: AttentionOrchestrator): unknown {
 			],
 		},
 		execute(args: { seq?: number; count?: number }, exec: { agent?: { session?: DshSession } }) {
-			const session = exec.agent?.session
-			if (!session) throw new Error('read_history requires an active session (exec.agent was undefined)')
-			const seq = args?.seq
-			if (typeof seq !== 'number' || !Number.isFinite(seq) || !Number.isInteger(seq) || seq < 0) {
-				throw new Error(
-					`read_history requires seq to be a finite non-negative integer (got ${JSON.stringify(seq)})`,
-				)
-			}
-			return orchestrator.readHistory(new DshSessionLogPort(session), { seq, count: args?.count })
+			return observeTool(
+				'read_history',
+				options.onDebug,
+				exec,
+				() => {
+					const session = exec.agent?.session
+					if (!session) throw new Error('read_history requires an active session (exec.agent was undefined)')
+					const seq = args?.seq
+					if (typeof seq !== 'number' || !Number.isFinite(seq) || !Number.isInteger(seq) || seq < 0) {
+						throw new Error(
+							`read_history requires seq to be a finite non-negative integer (got ${JSON.stringify(seq)})`,
+						)
+					}
+					return orchestrator.readHistory(new DshSessionLogPort(session), { seq, count: args?.count })
+				},
+				(value: { seqs?: number[] }) => ({ seqs: Array.isArray(value?.seqs) ? value.seqs.length : 0 }),
+			)
 		},
 		presentCall(args: { seq?: number; count?: number }) {
 			const countPart = args?.count ? ` x${args.count}` : ''
@@ -109,7 +192,10 @@ export function readHistoryTool(orchestrator: AttentionOrchestrator): unknown {
 	})
 }
 
-export function updateCoreMemoryTool(orchestrator: AttentionOrchestrator): unknown {
+export function updateCoreMemoryTool(
+	orchestrator: AttentionOrchestrator,
+	options: { onDebug?: ToolObserver } = {},
+): unknown {
 	return defineTool({
 		name: CORE_MEMORY_TOOL,
 		description:
@@ -138,9 +224,17 @@ export function updateCoreMemoryTool(orchestrator: AttentionOrchestrator): unkno
 			],
 		},
 		execute(args: { content?: string }, exec: { agent?: { session?: DshSession } }) {
-			const session = exec.agent?.session
-			if (!session) throw new Error(`${CORE_MEMORY_TOOL} requires an active session (exec.agent was undefined)`)
-			return orchestrator.updateCoreMemory(new DshSessionLogPort(session), String(args.content ?? ''))
+			return observeTool(
+				CORE_MEMORY_TOOL,
+				options.onDebug,
+				exec,
+				() => {
+					const session = exec.agent?.session
+					if (!session) throw new Error(`${CORE_MEMORY_TOOL} requires an active session (exec.agent was undefined)`)
+					return orchestrator.updateCoreMemory(new DshSessionLogPort(session), String(args.content ?? ''))
+				},
+				(value: { tokens?: number }) => ({ tokens: typeof value?.tokens === 'number' ? value.tokens : 0 }),
+			)
 		},
 		presentCall(args: { content?: string }) {
 			return {
@@ -153,7 +247,10 @@ export function updateCoreMemoryTool(orchestrator: AttentionOrchestrator): unkno
 	})
 }
 
-export function windowStatusTool(engine: CoreAttentionDshEngine): unknown {
+export function windowStatusTool(
+	engine: CoreAttentionDshEngine,
+	options: { onDebug?: ToolObserver } = {},
+): unknown {
 	return defineTool({
 		name: 'window_status',
 		description:
@@ -216,9 +313,17 @@ export function windowStatusTool(engine: CoreAttentionDshEngine): unknown {
 			],
 		},
 		execute(_args: unknown, exec: { agent?: { session?: DshSession } }) {
-			const session = exec.agent?.session
-			if (!session) throw new Error('window_status requires an active session (exec.agent was undefined)')
-			return engine.windowSnapshot(session)
+			return observeTool(
+				'window_status',
+				options.onDebug,
+				exec,
+				() => {
+					const session = exec.agent?.session
+					if (!session) throw new Error('window_status requires an active session (exec.agent was undefined)')
+					return engine.windowSnapshot(session)
+				},
+				(value: { total?: number }) => ({ tokens: typeof value?.total === 'number' ? value.total : 0 }),
+			)
 		},
 		presentCall() {
 			return { card: 'generic', title: 'Inspect window status', kind: 'read' }

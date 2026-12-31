@@ -12,50 +12,53 @@ import { windowCap } from '@core-attention/core'
 import { PROTOCOL_ORDER, PROTOCOL_SECTION } from '@core-attention/runtime'
 import type { DshContext } from '@deepseek-ai/dsh-compaction-basic'
 import z from '@deepseek-ai/schemastery'
+import { describeField, unwrapConfig, volatileField } from './config-utils.js'
 import { configSchema } from './config-schema.js'
 import { DshSessionLogPort } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
 import { readHistoryTool, searchHistoryTool, updateCoreMemoryTool, windowStatusTool } from './dsh-tools.js'
+import type { ToolObserver } from './dsh-tools.js'
 import CoreAttentionDshEngine from './engine.js'
 
 class CoreAttentionPlugin extends CoreAttentionDshEngine {
 	static override inject = [...new Set([...CoreAttentionDshEngine.inject, 'tools', 'systemPrompt'])]
-	static override Config = configSchema({ searchTopK: z.number() })
+	static override Config = configSchema({
+		searchTopK: volatileField(
+			describeField(z.number(), 'Legacy topK override for search_history (prefer recall.topK).'),
+		),
+	})
 
 	recallRegistered = false
 
 	constructor(ctx: DshContext, config: Record<string, unknown> = {}) {
 		super(ctx, config)
-		this._registerRecallTools(config)
+		const onDebug: ToolObserver = (event) => this._recordToolEvent(event)
+		this._registerRecallTools(config, onDebug)
 		this._registerProtocol(ctx)
-		ctx.on('session/disposed', (session: DshSession) => this._forgetSession(session))
 
-		const plan = this.orchestrator.settings.plan
+		const settings = this.orchestrator.settings
+		const plan = settings.plan
 		const cap = windowCap(plan)
 		ctx.logger?.info?.(
 			`core-attention: active — window cap ${cap} tokens ` +
-				`(work ${plan.work}, light ${plan.light}, mid ${plan.mid}, ` +
-				`heavy ${plan.heavy}, core ${plan.coreMemory}), ` +
+				`(core ${plan.coreMemory}, heavy ${plan.heavy}, mid ${plan.mid}, ` +
+				`light ${plan.light}, work ${plan.work}), ` +
 				`auto=${String(plan.auto)}, recall tools=${String(this.recallRegistered)}, ` +
-				`preset=${this.orchestrator.settings.preset}, observeOnly=${String(this.orchestrator.settings.observeOnly)}, ` +
-				`retriever=${this.retrieverMode}`,
+				`preset=${settings.preset}, observeOnly=${String(settings.observeOnly)}, ` +
+				`retriever=${this.retrieverMode}, debug=${settings.debug.enabled ? settings.debug.level : 'off'}`,
 		)
 	}
 
-	private _registerRecallTools(config: Record<string, unknown>): void {
+	private _registerRecallTools(config: Record<string, unknown>, onDebug: ToolObserver): void {
 		this.recallRegistered = false
-		const recallCfg = (config.recall ?? {}) as Record<string, unknown>
+		const unwrapped = unwrapConfig(config)
+		const recallCfg = (unwrapped.recall ?? {}) as Record<string, unknown>
 		if (!this.orchestrator.settings.recall.enabled || recallCfg.enabled === false) return
-		const explicitTopK =
-			typeof config.searchTopK === 'number'
-				? config.searchTopK
-				: typeof recallCfg.topK === 'number'
-					? recallCfg.topK
-					: this.orchestrator.settings.recall.topK
-		this._register(searchHistoryTool(this.orchestrator, { topK: explicitTopK }))
-		this._register(readHistoryTool(this.orchestrator))
-		this._register(updateCoreMemoryTool(this.orchestrator))
-		this._register(windowStatusTool(this))
+		const explicitTopK = typeof unwrapped.searchTopK === 'number' ? unwrapped.searchTopK : undefined
+		this._register(searchHistoryTool(this.orchestrator, { ...(explicitTopK !== undefined ? { topK: explicitTopK } : {}), onDebug }))
+		this._register(readHistoryTool(this.orchestrator, { onDebug }))
+		this._register(updateCoreMemoryTool(this.orchestrator, { onDebug }))
+		this._register(windowStatusTool(this, { onDebug }))
 		this.recallRegistered = true
 	}
 
@@ -86,3 +89,14 @@ class CoreAttentionPlugin extends CoreAttentionDshEngine {
 
 export default CoreAttentionPlugin
 export { CoreAttentionPlugin, CoreAttentionDshEngine, configSchema, DshSessionLogPort }
+export {
+	compareVersions,
+	normalizeUpdateChannel,
+	readPackageVersion,
+	UpdateChecker,
+} from './update-checker.js'
+export type { UpdateCheckResult, UpdateConfig, UpdateCheckerOptions } from './update-checker.js'
+export { probeEmbedding } from './embedding-probe.js'
+export { createRouteHandlers, registerHostRoutes, ROUTE_PATHS, ROUTE_PREFIX } from './routes.js'
+export { summarizeSettings } from './settings-summary.js'
+export { describeField, requiresReloadFields, unwrapConfig, unwrapVolatile, volatileField } from './config-utils.js'

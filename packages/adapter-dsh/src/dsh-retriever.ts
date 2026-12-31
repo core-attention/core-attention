@@ -11,6 +11,7 @@
 
 import type { ResolvedSettings, RetrieverFactory } from '@core-attention/core'
 import { createHybridRetrieverFactory } from '@core-attention/retriever-hybrid'
+import type { HybridDebugEvent } from '@core-attention/retriever-hybrid'
 
 export interface ResolvedRetrieverFactory {
 	retrieverFactory?: RetrieverFactory
@@ -37,6 +38,7 @@ export function buildRetrieverFactory(
 	settings: ResolvedSettings,
 	env: Record<string, string | undefined>,
 	onWarn?: (message: string) => void,
+	onDebug?: (event: HybridDebugEvent) => void,
 ): ResolvedRetrieverFactory {
 	const embedding = settings.recall.embedding
 	if (!embedding.enabled) return { retrieverFactory: undefined, mode: 'bm25' }
@@ -60,6 +62,7 @@ export function buildRetrieverFactory(
 			...(maxBatchChars !== undefined ? { maxBatchChars } : {}),
 			...(maxInputChars !== undefined ? { maxInputChars } : {}),
 			onWarn,
+			...(onDebug !== undefined ? { onDebug } : {}),
 		}),
 		mode: `hybrid(${model})`,
 	}

@@ -11,6 +11,9 @@ declare module '@deepseek-ai/schemastery' {
 	interface SchemaNode {
 		required(): SchemaNode
 		default?(value: unknown): SchemaNode
+		description?(text: string): SchemaNode
+		volatile?(): SchemaNode
+		role?(value: string): SchemaNode
 	}
 	interface SchemasteryStatic {
 		object(shape: Record<string, SchemaNode>): SchemaNode
@@ -89,6 +92,7 @@ declare module '@deepseek-ai/dsh-compaction-basic' {
 		}
 		get?(name: string): unknown
 		on(event: string, listener: (...args: any[]) => unknown): void
+		effect?(callback: () => unknown, label?: string): unknown
 	}
 
 	export default class BasicCompactionEngine {

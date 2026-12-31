@@ -1,4 +1,4 @@
 {
   "title": "Core Attention Context Management",
-  "description": "Progressive-forgetting attention budget management: bounded LOD summary pyramid, ingress tool-output offloading, core memory, and lossless verbatim recall."
+  "description": "Progressive-forgetting attention budget management: bounded LOD summary pyramid, ingress tool-output offloading, core memory, lossless verbatim recall, window presets, opt-in debug logs, and update checks."
 }

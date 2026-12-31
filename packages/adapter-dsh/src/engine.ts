@@ -2,20 +2,30 @@
  * Thin DeepSeek Harness compaction backend delegating all window policy,
  * convergence, offload, recall, and audit logic to `AttentionOrchestrator`.
  *
+ * Also owns session tracking (for status/control routes), the opt-in DebugLog
+ * sink, hot config reload, and the low-frequency update checker.
+ *
  * @module @core-attention/dsh/engine
  */
 
-import { resolveSettings, tagTier } from '@core-attention/core'
-import type { SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
-import { AttentionOrchestrator } from '@core-attention/runtime'
+import { resolveEmbeddingApiKey, resolveSettings, tagTier } from '@core-attention/core'
+import type { ResolvedSettings, SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
+import { AttentionOrchestrator, DebugLog } from '@core-attention/runtime'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { DshContext, SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic'
 import { freezeMessage } from '@deepseek-ai/dsh-llm'
 import { configSchema } from './config-schema.js'
+import { requiresReloadFields, unwrapConfig } from './config-utils.js'
 import { createDshHostPort, DshSessionLogPort, messageText } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
 import { buildRetrieverFactory } from './dsh-retriever.js'
+import type { ResolvedRetrieverFactory } from './dsh-retriever.js'
+import type { ToolDebugEvent } from './dsh-tools.js'
+import { registerHostRoutes } from './routes.js'
+import type { HostRouteDeps, RouteHostContext } from './routes.js'
+import { summarizeSettings } from './settings-summary.js'
+import { readPackageVersion, UpdateChecker } from './update-checker.js'
 
 const BASIC_KEYS = [
 	'thresholdRatio',
@@ -31,8 +41,24 @@ const BASIC_KEYS = [
 	'auto',
 ] as const
 
+const MAX_TRACKED_SESSIONS = 256
+
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
+}
+
+function embeddingSignature(embedding: ResolvedSettings['recall']['embedding']): string {
+	return JSON.stringify([
+		embedding.enabled,
+		embedding.baseURL,
+		embedding.model,
+		embedding.apiKeyEnv,
+		embedding.apiKey,
+		embedding.dimensions,
+		embedding.timeoutMs,
+		embedding.vectorWeight,
+		embedding.rrfK,
+	])
 }
 
 export default class CoreAttentionDshEngine extends BasicCompactionEngine {
@@ -42,15 +68,26 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 	static override Config = configSchema()
 
 	readonly orchestrator: AttentionOrchestrator
-	readonly retrieverMode: string
+	retrieverMode: string
 	private readonly _pending = new Map<string, SpanCommitRequest>()
+	private readonly _env: Record<string, string | undefined>
+	private _rawConfig: Record<string, unknown>
+	private _resolvedRawConfig: Record<string, unknown>
+	private readonly _baselineRawConfig: Record<string, unknown>
+	private readonly _baselineSettings: ResolvedSettings
+	private _settings: ResolvedSettings
+	private _requiresReload: string[] = []
+	private readonly _debugLog: DebugLog
+	private readonly _updateChecker: UpdateChecker
+	private readonly _sessions = new Map<string, { session: DshSession; lastSeen: number }>()
 
 	constructor(ctx: DshContext, config: Record<string, unknown> = {}, env: Record<string, string | undefined> = process.env) {
-		const settings = resolveSettings(config, env)
-		const explicitConfig = config ?? {}
+		const rawConfig = (config ?? {}) as Record<string, unknown>
+		const resolvedConfig = unwrapConfig(rawConfig)
+		const settings = resolveSettings(resolvedConfig, env)
 		const basic: Record<string, unknown> = {}
 		for (const key of BASIC_KEYS) {
-			if (explicitConfig[key] !== undefined) basic[key] = explicitConfig[key]
+			if (resolvedConfig[key] !== undefined) basic[key] = resolvedConfig[key]
 		}
 		basic.maxTokens = settings.budget.maxTokens
 		basic.headroomTokens = settings.budget.headroomTokens
@@ -59,29 +96,281 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 
 		super(ctx, basic)
 
-		const { retrieverFactory, mode } = buildRetrieverFactory(settings, env, (msg) => this._warn(msg))
+		this._rawConfig = rawConfig
+		this._resolvedRawConfig = resolvedConfig
+		this._baselineRawConfig = resolvedConfig
+		this._env = env
+		this._settings = settings
+		this._baselineSettings = settings
+
+		this._debugLog = new DebugLog({
+			getSettings: () => this.getSettings().debug,
+			warn: (message, error) => this._warn(message, error),
+			getSecrets: () => {
+				try {
+					const current = this.getSettings()
+					return [current.recall.embedding.apiKey, resolveEmbeddingApiKey(current.recall.embedding, env)]
+				} catch {
+					return []
+				}
+			},
+			env,
+		})
+
+		const { retrieverFactory, mode } = buildRetrieverFactory(
+			settings,
+			env,
+			(msg) => this._warn(msg),
+			(event) => this._debugLog.record('embedding', event as unknown as Record<string, unknown>),
+		)
 		this.retrieverMode = mode
-		this.orchestrator = new AttentionOrchestrator({ settings, retrieverFactory })
+		this.orchestrator = new AttentionOrchestrator({
+			settings,
+			retrieverFactory,
+			retrieverMode: mode,
+			debugLog: this._debugLog,
+		})
+		this._updateChecker = new UpdateChecker({
+			currentVersion: readPackageVersion(),
+			getConfig: () => this.getSettings().update,
+			warn: (message, error) => this._warn(message, error),
+		})
+
+		this._debugLog.record('config', {
+			source: 'startup',
+			settings: summarizeSettings(settings, env),
+			warnings: settings.warnings,
+		})
 		for (const warning of settings.warnings) this._warn(`config: ${warning}`)
+		this._updateChecker.syncAutoCheck()
+
+		try {
+			ctx.effect?.(
+				() => () => {
+					this._updateChecker.dispose()
+					this._debugLog.close()
+				},
+				'core-attention: resources',
+			)
+		} catch {
+			// Hosts without effect scope cannot register disposal; timers are unref'd.
+		}
 
 		ctx.on('agent/pre-step', ({ agent }: { agent: { session: DshSession } }, next: () => unknown) => {
 			if (agent?.session) {
+				this._trackSession(agent.session)
 				this.orchestrator.observeStep(this._hostFor(agent.session))
 			}
 			return next()
 		})
 
 		ctx.on('agent/status', ({ agent, status }: { agent?: { session?: DshSession }; status: string }) => {
-			if (status !== 'idle' || !agent?.session) return
+			if (!agent?.session) return
+			this._trackSession(agent.session)
+			if (status !== 'idle') return
+			const sessionId = String(agent.session.id)
 			try {
-				this.orchestrator.onTurnIdle(String(agent.session.id))
+				this.orchestrator.onTurnIdle(sessionId)
+				this._debugLog.record('session', { event: 'idle' }, { sessionId })
 			} catch (error) {
 				this._warn('turn reset failed', error)
 			}
 		})
+
+		ctx.on('session/disposed', (session: DshSession) => this._forgetSession(session))
+		this._listen(ctx, 'loader/volatile-update', () => {
+			this.refreshConfig()
+		})
+		this._listen(ctx, 'settings/document-updated', () => {
+			this.refreshConfig()
+		})
+		this._registerHostRoutes(ctx)
+	}
+
+	getSettings(): ResolvedSettings {
+		return this.orchestrator?.settings ?? this._settings
+	}
+
+	getEnv(): Record<string, string | undefined> {
+		return this._env
+	}
+
+	getRequiresReload(): string[] {
+		return [...this._requiresReload]
+	}
+
+	getSession(sessionId: string): DshSession | undefined {
+		return this._sessions.get(String(sessionId))?.session
+	}
+
+	listSessions(): string[] {
+		return [...this._sessions.keys()]
+	}
+
+	/** Whether regular pressure compaction is frozen for this session. */
+	isSessionFrozen(sessionId: string): boolean {
+		return this.orchestrator.isSessionFrozen(sessionId)
+	}
+
+	/** Freeze/unfreeze regular pressure compaction for one session (in-memory only). */
+	setSessionFrozen(sessionId: string, frozen: boolean): void {
+		this.orchestrator.setSessionFrozen(sessionId, frozen)
+	}
+
+	/** Temporary per-session preset override, if any. */
+	getSessionPresetOverride(sessionId: string): string | null {
+		return this.orchestrator.getSessionPreset(sessionId)
+	}
+
+	/** Set or clear a temporary per-session preset override. */
+	setSessionPresetOverride(
+		sessionId: string,
+		preset: 'tight' | 'fusion' | 'long' | 'ultra' | 'observe' | null,
+	): void {
+		this.orchestrator.setSessionPreset(sessionId, preset)
+	}
+
+	/**
+	 * Re-parse config (from a fresh config object or the live volatile config
+	 * refs) and hot-apply it through `orchestrator.reconfigure`. Fail-open: on
+	 * any error the previous settings stay active and a warning is recorded.
+	 */
+	refreshConfig(nextConfig?: Record<string, unknown>): { changed: boolean; requiresReload: string[] } {
+		try {
+			const candidateRaw = nextConfig !== undefined ? nextConfig : this._rawConfig
+			const resolvedConfig = unwrapConfig(candidateRaw)
+			const nextSettings = resolveSettings(resolvedConfig, this._env)
+			const previous = this.getSettings()
+			const previousRaw = this._resolvedRawConfig
+			const sameResolved = JSON.stringify(previous) === JSON.stringify(nextSettings)
+			const sameRaw = JSON.stringify(previousRaw) === JSON.stringify(resolvedConfig)
+			if (sameResolved && sameRaw) {
+				if (nextConfig !== undefined) this._rawConfig = nextConfig
+				return { changed: false, requiresReload: [...this._requiresReload] }
+			}
+
+			const embeddingChanged =
+				embeddingSignature(previous.recall.embedding) !== embeddingSignature(nextSettings.recall.embedding)
+			let built: ResolvedRetrieverFactory | undefined
+			if (embeddingChanged) {
+				built = buildRetrieverFactory(
+					nextSettings,
+					this._env,
+					(msg) => this._warn(msg),
+					(event) => this._debugLog.record('embedding', event as unknown as Record<string, unknown>),
+				)
+			}
+			const reconfig = this.orchestrator.reconfigure(nextSettings, {
+				...(embeddingChanged
+					? { retrieverFactory: built?.retrieverFactory, retrieverMode: built?.mode }
+					: {}),
+			})
+			this._rawConfig = candidateRaw
+			this._settings = nextSettings
+			this._resolvedRawConfig = resolvedConfig
+			if (built !== undefined) this.retrieverMode = built.mode
+			// Compare against the settings captured at plugin load: constructor-captured
+			// keys need a full reload for as long as they differ from that baseline.
+			const requiresReload = [
+				...new Set([
+					...reconfig.requiresReload,
+					...requiresReloadFields(
+						this._baselineSettings,
+						nextSettings,
+						this._baselineRawConfig,
+						resolvedConfig,
+					),
+				]),
+			]
+			this._requiresReload = requiresReload
+			this._debugLog.record('config', {
+				source: 'reload',
+				settings: summarizeSettings(nextSettings, this._env),
+				warnings: nextSettings.warnings,
+				requiresReload,
+			})
+			for (const warning of nextSettings.warnings) {
+				if (!previous.warnings.includes(warning)) this._warn(`config: ${warning}`)
+			}
+			try {
+				this._updateChecker?.syncAutoCheck()
+			} catch {
+				// fail-open on scheduling errors
+			}
+			return { changed: true, requiresReload }
+		} catch (error) {
+			this._warn('config reload failed; keeping previous settings', error)
+			return { changed: false, requiresReload: [...this._requiresReload] }
+		}
+	}
+
+	/** Record a tool execution summary without arguments or output content. */
+	protected _recordToolEvent(event: ToolDebugEvent): void {
+		const { sessionId, ...payload } = event
+		this._debugLog.record('tool', payload, sessionId !== undefined ? { sessionId } : {})
+	}
+
+	private _listen(ctx: DshContext, event: string, listener: (...args: any[]) => unknown): void {
+		try {
+			ctx.on(event, listener)
+		} catch {
+			// Host version may not expose this event.
+		}
+	}
+
+	private _trackSession(session: DshSession | null | undefined): void {
+		if (!session || session.id === undefined || session.id === null) return
+		const id = String(session.id)
+		if (id === '') return
+		const now = Date.now()
+		const existing = this._sessions.get(id)
+		if (existing !== undefined) {
+			existing.session = session
+			existing.lastSeen = now
+			return
+		}
+		this._sessions.set(id, { session, lastSeen: now })
+		if (this._sessions.size > MAX_TRACKED_SESSIONS) {
+			let oldestKey: string | undefined
+			let oldestSeen = Number.POSITIVE_INFINITY
+			for (const [key, entry] of this._sessions) {
+				if (entry.lastSeen < oldestSeen) {
+					oldestSeen = entry.lastSeen
+					oldestKey = key
+				}
+			}
+			if (oldestKey !== undefined) {
+				this._sessions.delete(oldestKey)
+				// Bound per-session orchestrator state along with the session map.
+				try {
+					this.orchestrator.forgetSession(oldestKey)
+				} catch {
+					// Evicting an overflow session must never throw.
+				}
+			}
+		}
+		this._debugLog.record('session', { event: 'discovered' }, { sessionId: id })
+	}
+
+	private _registerHostRoutes(ctx: DshContext): void {
+		const deps: HostRouteDeps = {
+			version: readPackageVersion(),
+			orchestrator: this.orchestrator,
+			getSettings: () => this.getSettings(),
+			getEnv: () => this._env,
+			getWarnings: () => this.getSettings().warnings,
+			getRequiresReload: () => this.getRequiresReload(),
+			getSession: (sessionId) => this.getSession(sessionId),
+			snapshotSession: (session) => this.windowSnapshot(session),
+			refreshConfig: () => this.refreshConfig(),
+			updateChecker: this._updateChecker,
+			warn: (message, error) => this._warn(message, error),
+		}
+		registerHostRoutes(ctx as unknown as RouteHostContext, deps)
 	}
 
 	windowSnapshot(session: DshSession): WindowSnapshot {
+		this._trackSession(session)
 		return this.orchestrator.windowSnapshot(this._hostFor(session))
 	}
 
@@ -91,6 +380,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		signal?: AbortSignal,
 	): Promise<CompactionResult | null> {
 		if (trigger === 'context-overflow') return super.compactIfNeeded(agent, trigger, signal)
+		if (agent?.session) this._trackSession(agent.session)
 		const host = this._hostFor(agent.session, agent)
 		const committed = await this.orchestrator.handlePressure(host, signal)
 		return (committed?.raw as CompactionResult | undefined) ?? null
@@ -101,6 +391,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		agent: { session?: DshSession },
 		signal?: AbortSignal,
 	): Promise<SummaryResult> {
+		if (agent?.session) this._trackSession(agent.session)
 		const sessionId = String(agent?.session?.id ?? '')
 		const pending = this._pending.get(sessionId)
 
@@ -168,16 +459,29 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 	protected _forgetSession(session: DshSession | null | undefined): void {
 		if (!session) return
 		const id = String(session.id)
+		this._sessions.delete(id)
 		this._pending.delete(id)
+		this._debugLog.record('session', { event: 'disposed' }, { sessionId: id })
 		this.orchestrator.forgetSession(id)
 	}
 
 	protected _warn(message: string, error?: unknown): void {
 		const suffix = error === undefined ? '' : `: ${errorMessage(error)}`
 		this.ctx?.logger?.warn?.(`core-attention: ${message}${suffix}`)
+		try {
+			const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack.slice(0, 2000) : undefined
+			this._debugLog?.record('error', {
+				scope: 'warn',
+				message: String(message).slice(0, 500),
+				...(stack !== undefined ? { stack } : {}),
+			})
+		} catch {
+			// Warnings must never escape.
+		}
 	}
 
 	private _hostFor(session: DshSession, agent?: unknown) {
+		this._trackSession(session)
 		const pruner = this.ctx.get?.('toolResultPruner') as { pruneSession?: (s: DshSession) => void } | undefined
 		const sessionId = String(session.id)
 		return createDshHostPort({
