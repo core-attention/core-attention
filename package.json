@@ -14,7 +14,7 @@
     "node": ">=20.0.0"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build": "tsc -b && pnpm --filter @core-attention/dsh run build:client",
     "typecheck": "tsc -b --noEmit",
     "clean": "tsc -b --clean",
     "test": "pnpm -r run test",

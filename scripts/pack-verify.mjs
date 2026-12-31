@@ -115,8 +115,20 @@ for (const tgz of tarballs) {
 
 	// Package-specific invariants.
 	if (name === '@core-attention/dsh') {
-		for (const req of ['package/cordis.patch.yml', 'package/locale/en.json', 'package/locale/zh.json']) {
+		for (const req of ['package/cordis.patch.yml', 'package/locale/en.json', 'package/locale/zh.json', 'package/dist/client.js']) {
 			if (!entries.has(req)) fail(`${name}: missing ${req}`)
+		}
+		const clientText = tarRead(tgz, 'package/dist/client.js')
+		if (!clientText.includes('window.__ModuleLoader__.load') || !clientText.includes('@core-attention/dsh')) {
+			fail(`${name}: dist/client.js is not a valid DSH client bundle`)
+		}
+		const clientExport = pkg.exports?.['./client']
+		const clientTarget = typeof clientExport === 'string' ? clientExport : clientExport?.default
+		if (clientTarget !== './dist/client.js') {
+			fail(`${name}: exports["./client"] must target ./dist/client.js, got ${JSON.stringify(clientExport)}`)
+		}
+		if (pkg.dsh?.client?.platform !== 'web') {
+			fail(`${name}: dsh.client.platform must be "web"`)
 		}
 		for (const depName of Object.keys(pkg.dependencies ?? {})) {
 			if (depName.startsWith('@deepseek-ai/')) {
