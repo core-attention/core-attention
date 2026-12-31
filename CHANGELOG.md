@@ -2,6 +2,24 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.2.0] - 2026-12-31
+
+### DSH Settings Page & Runtime Status Pill
+- **Settings page (`@core-attention/dsh`)**: added optional `dsh.client` web/desktop bundle registering a `plugins.row.config` page (`@core-attention/dsh#core-attention-compaction`) with three tabs — 基础设置 / 召回增强 / 审计与调试 — and simple (default) / advanced modes persisted via `ui.settingsMode`.
+- **Settings contents**: four budget preset cards, live window allocation bar, custom-window detection/restore, Embedding templates (oMLX / Ollama / OpenAI-compatible) with draft-based connection testing, daily update channel check (manual confirmation via the DSH plugin page), audit ledger/storage fields, and a debug panel (level/events/privacy-gated content previews/path/rotation/status/tail/clear).
+- **Runtime status pill (`@core-attention/dsh`)**: `conversation.composer.dock` pill showing window usage/cap and cache hit rate; portaled popover with tier breakdown, transitions/declined stats, Core Memory preview, session freeze/unfreeze, temporary preset switch, and settings entry.
+- **Host APIs**: `/api/core-attention/{status,session-status,session-control,embedding/test,update/check,storage/stats,debug/tail,debug/clear}` with fail-open timeouts and secret redaction; daily low-frequency update checker (24h cache, no automatic install).
+
+### Presets, Settings & Hot Reload
+- **Budget profiles (`@core-attention/core`)**: replaced presets with complete profiles — `tight` 45,056 / `fusion` 90,112 (default) / `long` 172,032 / `ultra` 245,760 tokens. Core Memory scales 4/8/16/32K, HEAVY/MID stay bounded, and more budget goes to verbatim Work (32/64/104/160K).
+- **Observe mode & overrides**: `observeOnly` is an independent mode (legacy `preset: observe` maps to `fusion` + `observeOnly: true`); explicit window overrides set `windowOverridden`; `cordis.patch.yml` no longer shadows presets with explicit window/observeOnly values.
+- **New settings**: `debug.*`, `update.{channel,autoCheck,registry}`, `ui.{showStatusPill,settingsMode}`, environment overrides, volatile config metadata, and config description coverage.
+- **Hot reload (`@core-attention/runtime`)**: `AttentionOrchestrator.reconfigure(settings)` applies plan/guards/offload/recall/retriever/ledger/debug changes without rebuilding sessions; impossible changes are returned as `requiresReload` and surfaced in the UI. Added per-session freeze and temporary preset overrides.
+
+### Debug Logging & Retrieval Observability
+- **`DebugLog` (`@core-attention/runtime`)**: opt-in, bounded-rotation JSONL sink with `summary`/`verbose` levels, event-category filtering, secret redaction, privacy-gated truncated content previews, and fail-open behavior (zero I/O when disabled).
+- **Retriever observer (`@core-attention/retriever-hybrid`)**: optional secret-free `onDebug` callback for embedding batch/query latency, dimensions, and classified errors.
+
 ## [0.1.2] - 2026-12-30
 
 ### Hybrid Embedding & Recall Pipeline

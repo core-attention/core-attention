@@ -1,7 +1,7 @@
 {
   "name": "core-attention-monorepo",
   "private": true,
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Core Attention — progressive-forgetting attention budget management for AI agent harnesses",
   "license": "SEE LICENSE IN LICENSE",
   "repository": {

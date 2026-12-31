@@ -1,6 +1,6 @@
 {
   "name": "@core-attention/conformance",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
   "description": "Shared harness-agnostic conformance test suite for Core Attention.",
   "license": "SEE LICENSE IN LICENSE",
