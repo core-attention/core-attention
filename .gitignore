@@ -9,3 +9,8 @@ coverage/
 .env
 .env.*
 *.local.patch.yml
+
+# PHRONIA:START
+# Task worktrees created by `phronia task workspace ensure`
+/.phronia-workspace/
+# PHRONIA:END
