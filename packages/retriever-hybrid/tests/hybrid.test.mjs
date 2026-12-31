@@ -348,3 +348,61 @@ test('single-flight flush prevents duplicate doc embedding on concurrent search(
 	assert.equal(requests.length, 4)
 	retriever.dispose()
 })
+
+test('onDebug reports secret-free embedding batch/query events and failure codes', async () => {
+	const { baseURL, requests } = await startServer(({ res, body }) => sendEmbeddings(res, body.input))
+	const secret = 'sk-debug-secret-token-999'
+	const events = []
+	const retriever = new HybridRetriever({
+		embedding: { baseURL, model: 'm', apiKey: secret },
+		batchSize: 16,
+		onDebug: (event) => events.push(event),
+	})
+	retriever.add('d1', 'latency timeout discussion')
+	retriever.add('d2', 'database schema migration')
+	const matches = await retriever.search('latency', 5)
+	assert.ok(matches.length >= 1)
+	assert.equal(requests.length, 2)
+
+	const batch = events.find((event) => event.kind === 'embedding' && event.phase === 'batch' && event.ok)
+	const query = events.find((event) => event.kind === 'embedding' && event.phase === 'query' && event.ok)
+	assert.ok(batch)
+	assert.equal(batch.inputs, 2)
+	assert.equal(batch.dimensions, 5)
+	assert.equal(typeof batch.latencyMs, 'number')
+	assert.ok(batch.latencyMs >= 0)
+	assert.ok(query)
+	assert.equal(query.inputs, 1)
+	assert.equal(typeof query.dimensions, 'number')
+	assert.equal(JSON.stringify(events).includes(secret), false, 'debug events never include the API key')
+
+	// Server echoing the authorization header in a 401 produces a classified, redacted failure event.
+	const failing = await startServer(({ req, res }) => {
+		res.writeHead(401, { 'content-type': 'application/json' })
+		res.end(JSON.stringify({ error: `unauthorized ${req.headers.authorization}` }))
+	})
+	const failedEvents = []
+	const failingRetriever = new HybridRetriever({
+		embedding: { baseURL: failing.baseURL, model: 'm', apiKey: secret },
+		onDebug: (event) => failedEvents.push(event),
+		onWarn: () => {},
+	})
+	failingRetriever.add('d1', 'alpha beta')
+	await failingRetriever.search('alpha')
+	assert.ok(failedEvents.length >= 1)
+	assert.equal(failedEvents[0].ok, false)
+	assert.equal(failedEvents[0].errorCode, 'unauthorized')
+	assert.equal(JSON.stringify(failedEvents).includes(secret), false)
+	assert.equal(JSON.stringify(failedEvents).includes('sk-debug'), false)
+
+	// A debug observer throwing must not affect retrieval.
+	const throwing = new HybridRetriever({
+		embedding: { baseURL, model: 'm' },
+		onDebug: () => {
+			throw new Error('observer boom')
+		},
+	})
+	throwing.add('d1', 'latency timeout discussion')
+	const stillWorks = await throwing.search('latency', 5)
+	assert.ok(stillWorks.length >= 1)
+})

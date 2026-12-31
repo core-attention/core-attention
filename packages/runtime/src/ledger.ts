@@ -68,6 +68,33 @@ export class Ledger {
 		})
 	}
 
+	/** Rebuild the underlying JSONL store (e.g. after settings hot-reload), keeping memory stats. */
+	reconfigure(options: LedgerOptions = {}): void {
+		this.path = typeof options.path === 'string' ? options.path : this.path
+		this.enabled = options.enabled ?? this.enabled
+		this.maxBytes = options.maxBytes ?? this.maxBytes
+		this.rotateKeep = options.rotateKeep ?? this.rotateKeep
+		try {
+			this._store.close()
+		} catch {
+			// best-effort lifecycle cleanup
+		}
+		this._store = new JsonlStore({
+			path: this.path,
+			maxBytes: this.maxBytes,
+			rotateKeep: this.rotateKeep,
+		})
+	}
+
+	/** Close the underlying store and release resources. */
+	close(): void {
+		try {
+			this._store.close()
+		} catch {
+			// best-effort lifecycle cleanup
+		}
+	}
+
 	write(record: Record<string, unknown> & { kind: string }): void {
 		if (!this.enabled) return
 		const stamped: LedgerRecord = { ts: Date.now(), ...record }

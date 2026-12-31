@@ -11,12 +11,19 @@ import type { SessionLogPort } from '@core-attention/core'
 export const CORE_MEMORY_TOOL = 'update_core_memory'
 
 export class CoreMemoryStore {
-	readonly maxTokens: number
+	maxTokens: number
 	readonly sessions = new Map<string, { text: string; scannedTo: number }>()
 	updates = 0
 
 	constructor(options: { maxTokens?: number } = {}) {
 		this.maxTokens = options.maxTokens ?? 8192
+	}
+
+	/** Update the truncation budget live (settings hot-reload). */
+	setMaxTokens(maxTokens: number): void {
+		if (typeof maxTokens === 'number' && Number.isFinite(maxTokens) && maxTokens >= 0) {
+			this.maxTokens = maxTokens
+		}
 	}
 
 	private _state(log: SessionLogPort): { text: string; scannedTo: number } {

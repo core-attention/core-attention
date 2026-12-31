@@ -11,15 +11,57 @@ import type { GuardPolicy } from './guards.js'
 import { resolvePlan, windowCap } from './pyramid.js'
 import type { WindowPlan } from './pyramid.js'
 
-export type PresetName = 'fusion' | 'observe' | 'tight'
+export type BudgetPresetName = 'fusion' | 'tight' | 'long' | 'ultra'
+export type PresetName = BudgetPresetName | 'observe'
 export type SessionScope = 'subagent' | 'all'
+export type DebugLevel = 'summary' | 'verbose'
+export type UpdateChannel = 'latest' | 'beta'
+export type SettingsMode = 'simple' | 'advanced'
 
 export const DEFAULT_PRESET: PresetName = 'fusion'
 
+/** Ordered budget profiles surfaced in settings UI. */
+export const BUDGET_PRESETS: readonly BudgetPresetName[] = Object.freeze([
+	'tight',
+	'fusion',
+	'long',
+	'ultra',
+])
+
+/** Debug event categories exposed in settings (tools/errors cover `tool`/`error` kinds). */
+export const DEFAULT_DEBUG_EVENTS: readonly string[] = Object.freeze([
+	'window',
+	'decision',
+	'transition',
+	'offload',
+	'recall',
+	'embedding',
+	'tools',
+	'errors',
+	'config',
+])
+
+/** All debug categories accepted in `debug.events` (including session lifecycle). */
+export const DEBUG_EVENT_CATEGORIES: readonly string[] = Object.freeze([
+	...DEFAULT_DEBUG_EVENTS,
+	'session',
+])
+
 export const PRESETS: Readonly<Record<PresetName, Record<string, unknown>>> = Object.freeze({
-	fusion: Object.freeze({}),
+	tight: Object.freeze({
+		window: Object.freeze({ coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 }),
+	}),
+	fusion: Object.freeze({
+		window: Object.freeze({ coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 }),
+	}),
+	long: Object.freeze({
+		window: Object.freeze({ coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 }),
+	}),
+	ultra: Object.freeze({
+		window: Object.freeze({ coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 }),
+	}),
+	// Legacy compatibility alias: `preset: observe` resolves to fusion + observeOnly: true.
 	observe: Object.freeze({ observeOnly: true }),
-	tight: Object.freeze({ window: Object.freeze({ work: 32768 }) }),
 })
 
 /** Core Attention environment variables. */
@@ -55,6 +97,16 @@ export const ENV = Object.freeze({
 	embeddingTimeoutMs: 'CORE_ATTENTION_EMBEDDING_TIMEOUT_MS',
 	embeddingVectorWeight: 'CORE_ATTENTION_EMBEDDING_VECTOR_WEIGHT',
 	embeddingRrfK: 'CORE_ATTENTION_EMBEDDING_RRF_K',
+	debugEnabled: 'CORE_ATTENTION_DEBUG',
+	debugLevel: 'CORE_ATTENTION_DEBUG_LEVEL',
+	debugPath: 'CORE_ATTENTION_DEBUG_PATH',
+	debugIncludeContent: 'CORE_ATTENTION_DEBUG_INCLUDE_CONTENT',
+	debugMaxBytes: 'CORE_ATTENTION_DEBUG_MAX_BYTES',
+	debugRotateKeep: 'CORE_ATTENTION_DEBUG_ROTATE_KEEP',
+	updateChannel: 'CORE_ATTENTION_UPDATE_CHANNEL',
+	updateAutoCheck: 'CORE_ATTENTION_UPDATE_AUTO_CHECK',
+	uiShowStatusPill: 'CORE_ATTENTION_UI_SHOW_STATUS_PILL',
+	uiSettingsMode: 'CORE_ATTENTION_UI_SETTINGS_MODE',
 })
 
 export interface ResolvedOffloadSettings {
@@ -96,6 +148,33 @@ export interface ResolvedLedgerSettings {
 	rotateKeep: number
 }
 
+export interface ResolvedStorageSettings {
+	maxBytes: number
+	rotateKeep: number
+}
+
+export interface ResolvedDebugSettings {
+	enabled: boolean
+	level: DebugLevel
+	events: string[]
+	includeContent: boolean
+	maxPreviewChars: number
+	path: string
+	maxBytes: number
+	rotateKeep: number
+}
+
+export interface ResolvedUpdateSettings {
+	channel: UpdateChannel
+	autoCheck: boolean
+	registry: string
+}
+
+export interface ResolvedUiSettings {
+	showStatusPill: boolean
+	settingsMode: SettingsMode
+}
+
 export interface ResolvedBudget {
 	maxTokens: number
 	headroomTokens: number
@@ -118,10 +197,16 @@ export interface ResolvedSettings {
 	offload: ResolvedOffloadSettings
 	recall: ResolvedRecallSettings
 	ledger: ResolvedLedgerSettings
+	storage: ResolvedStorageSettings
+	debug: ResolvedDebugSettings
+	update: ResolvedUpdateSettings
+	ui: ResolvedUiSettings
 	sessionScope: SessionScope
 	disabledWorkspaces: string[]
 	budget: ResolvedBudget
 	budgetReconciled: boolean
+	/** True when explicit config or environment supplied any `window.*` value over the preset profile. */
+	windowOverridden: boolean
 	warnings: string[]
 }
 
@@ -156,6 +241,27 @@ const LEDGER_DEFAULTS: Readonly<ResolvedLedgerSettings> = Object.freeze({
 	path: '',
 	maxBytes: 0,
 	rotateKeep: 3,
+})
+
+const DEBUG_DEFAULTS: Readonly<Omit<ResolvedDebugSettings, 'events'>> = Object.freeze({
+	enabled: false,
+	level: 'summary',
+	includeContent: false,
+	maxPreviewChars: 200,
+	path: '',
+	maxBytes: 8388608,
+	rotateKeep: 2,
+})
+
+const UPDATE_DEFAULTS: Readonly<ResolvedUpdateSettings> = Object.freeze({
+	channel: 'latest',
+	autoCheck: true,
+	registry: '',
+})
+
+const UI_DEFAULTS: Readonly<ResolvedUiSettings> = Object.freeze({
+	showStatusPill: true,
+	settingsMode: 'simple',
 })
 
 const GUARD_DEFAULTS: Readonly<GuardPolicy> = Object.freeze({
@@ -338,6 +444,16 @@ export function parseEnv(env: Record<string, string | undefined> = {}): {
 	number('embeddingTimeoutMs', ['recall', 'embedding', 'timeoutMs'], { positive: true })
 	number('embeddingVectorWeight', ['recall', 'embedding', 'vectorWeight'], { min: 0, max: 1, clamp: true })
 	number('embeddingRrfK', ['recall', 'embedding', 'rrfK'], { positive: true })
+	boolean('debugEnabled', ['debug', 'enabled'])
+	string('debugLevel', ['debug', 'level'])
+	string('debugPath', ['debug', 'path'], { allowEmpty: true })
+	boolean('debugIncludeContent', ['debug', 'includeContent'])
+	number('debugMaxBytes', ['debug', 'maxBytes'], { integer: true, min: 0 })
+	number('debugRotateKeep', ['debug', 'rotateKeep'], { integer: true, min: 0 })
+	string('updateChannel', ['update', 'channel'])
+	boolean('updateAutoCheck', ['update', 'autoCheck'])
+	boolean('uiShowStatusPill', ['ui', 'showStatusPill'])
+	string('uiSettingsMode', ['ui', 'settingsMode'])
 
 	return { config, warnings }
 }
@@ -364,14 +480,20 @@ export function resolveBudget(plan: WindowPlan, config: Record<string, unknown> 
 function resolvePresetName(
 	explicit: Record<string, unknown>,
 	envConfig: Record<string, unknown>,
-): { name: PresetName; warning: string | null } {
+): { name: PresetName; legacyObserve: boolean; warning: string | null } {
 	const requested = explicit.preset !== undefined ? explicit.preset : envConfig.preset
-	if (requested === undefined) return { name: DEFAULT_PRESET, warning: null }
+	if (requested === undefined) return { name: DEFAULT_PRESET, legacyObserve: false, warning: null }
 	if (typeof requested === 'string' && Object.hasOwn(PRESETS, requested)) {
-		return { name: requested as PresetName, warning: null }
+		if (requested === 'observe') {
+			// Legacy `preset: observe` is normalized to the default budget profile
+			// plus observeOnly (explicit/env observeOnly still win in the merge).
+			return { name: DEFAULT_PRESET, legacyObserve: true, warning: null }
+		}
+		return { name: requested as PresetName, legacyObserve: false, warning: null }
 	}
 	return {
 		name: DEFAULT_PRESET,
+		legacyObserve: false,
 		warning: `unknown preset ${JSON.stringify(requested)}; falling back to ${JSON.stringify(DEFAULT_PRESET)}`,
 	}
 }
@@ -468,6 +590,136 @@ function resolveLedger(merged: Record<string, unknown>): ResolvedLedgerSettings 
 	}
 }
 
+function resolveStorage(merged: Record<string, unknown>): ResolvedStorageSettings {
+	const storageSource = isPlainObject(merged.storage) ? merged.storage : {}
+	return {
+		maxBytes: finiteNonNegative(storageSource.maxBytes) ?? LEDGER_DEFAULTS.maxBytes,
+		rotateKeep: finiteNonNegative(storageSource.rotateKeep) ?? LEDGER_DEFAULTS.rotateKeep,
+	}
+}
+
+const WINDOW_KEYS = ['coreMemory', 'heavy', 'mid', 'light', 'work'] as const
+
+function hasWindowOverride(source: unknown): boolean {
+	if (!isPlainObject(source)) return false
+	const windowConfig = source.window
+	if (!isPlainObject(windowConfig)) return false
+	return WINDOW_KEYS.some((key) => finiteNonNegative(windowConfig[key]) !== undefined)
+}
+
+function normalizeDebugEvents(value: unknown, warnings: string[]): string[] {
+	if (value === undefined) return [...DEFAULT_DEBUG_EVENTS]
+	if (!Array.isArray(value)) {
+		warnings.push(`invalid debug.events ${JSON.stringify(value)}; using the default event list`)
+		return [...DEFAULT_DEBUG_EVENTS]
+	}
+	const normalized: string[] = []
+	for (const entry of value) {
+		if (typeof entry !== 'string') continue
+		const raw = entry.trim().toLowerCase()
+		if (raw === '') continue
+		const mapped = raw === 'tool' ? 'tools' : raw === 'error' ? 'errors' : raw
+		if (!DEBUG_EVENT_CATEGORIES.includes(mapped)) continue
+		if (!normalized.includes(mapped)) normalized.push(mapped)
+	}
+	return normalized
+}
+
+function resolveDebug(merged: Record<string, unknown>, warnings: string[]): ResolvedDebugSettings {
+	const source = isPlainObject(merged.debug) ? merged.debug : {}
+
+	let level: DebugLevel = DEBUG_DEFAULTS.level
+	if (typeof source.level === 'string') {
+		const raw = source.level.trim().toLowerCase()
+		if (raw === 'summary' || raw === 'verbose') level = raw
+		else warnings.push(`invalid debug.level ${JSON.stringify(source.level)}; using "summary"`)
+	} else if (source.level !== undefined) {
+		warnings.push(`invalid debug.level ${JSON.stringify(source.level)}; using "summary"`)
+	}
+
+	let maxPreviewChars = DEBUG_DEFAULTS.maxPreviewChars
+	if (source.maxPreviewChars !== undefined) {
+		const value = nonNegativeInteger(source.maxPreviewChars)
+		if (value === undefined) {
+			warnings.push(
+				`invalid debug.maxPreviewChars ${JSON.stringify(source.maxPreviewChars)}; using ${DEBUG_DEFAULTS.maxPreviewChars}`,
+			)
+		} else {
+			maxPreviewChars = value
+		}
+	}
+
+	let maxBytes = DEBUG_DEFAULTS.maxBytes
+	if (source.maxBytes !== undefined) {
+		const value = nonNegativeInteger(source.maxBytes)
+		if (value === undefined) {
+			warnings.push(`invalid debug.maxBytes ${JSON.stringify(source.maxBytes)}; using ${DEBUG_DEFAULTS.maxBytes}`)
+		} else {
+			maxBytes = value
+		}
+	}
+
+	let rotateKeep = DEBUG_DEFAULTS.rotateKeep
+	if (source.rotateKeep !== undefined) {
+		const value = nonNegativeInteger(source.rotateKeep)
+		if (value === undefined) {
+			warnings.push(`invalid debug.rotateKeep ${JSON.stringify(source.rotateKeep)}; using ${DEBUG_DEFAULTS.rotateKeep}`)
+		} else {
+			rotateKeep = value
+		}
+	}
+
+	return {
+		enabled: typeof source.enabled === 'boolean' ? source.enabled : DEBUG_DEFAULTS.enabled,
+		level,
+		events: normalizeDebugEvents(source.events, warnings),
+		includeContent:
+			typeof source.includeContent === 'boolean' ? source.includeContent : DEBUG_DEFAULTS.includeContent,
+		maxPreviewChars,
+		path: typeof source.path === 'string' ? source.path.trim() : DEBUG_DEFAULTS.path,
+		maxBytes,
+		rotateKeep,
+	}
+}
+
+function resolveUpdate(merged: Record<string, unknown>, warnings: string[]): ResolvedUpdateSettings {
+	const source = isPlainObject(merged.update) ? merged.update : {}
+
+	let channel: UpdateChannel = UPDATE_DEFAULTS.channel
+	if (typeof source.channel === 'string') {
+		const raw = source.channel.trim().toLowerCase()
+		if (raw === 'latest' || raw === 'beta') channel = raw
+		else warnings.push(`invalid update.channel ${JSON.stringify(source.channel)}; using "latest"`)
+	} else if (source.channel !== undefined) {
+		warnings.push(`invalid update.channel ${JSON.stringify(source.channel)}; using "latest"`)
+	}
+
+	return {
+		channel,
+		autoCheck: typeof source.autoCheck === 'boolean' ? source.autoCheck : UPDATE_DEFAULTS.autoCheck,
+		registry: typeof source.registry === 'string' ? source.registry.trim() : UPDATE_DEFAULTS.registry,
+	}
+}
+
+function resolveUi(merged: Record<string, unknown>, warnings: string[]): ResolvedUiSettings {
+	const source = isPlainObject(merged.ui) ? merged.ui : {}
+
+	let settingsMode: SettingsMode = UI_DEFAULTS.settingsMode
+	if (typeof source.settingsMode === 'string') {
+		const raw = source.settingsMode.trim().toLowerCase()
+		if (raw === 'simple' || raw === 'advanced') settingsMode = raw
+		else warnings.push(`invalid ui.settingsMode ${JSON.stringify(source.settingsMode)}; using "simple"`)
+	} else if (source.settingsMode !== undefined) {
+		warnings.push(`invalid ui.settingsMode ${JSON.stringify(source.settingsMode)}; using "simple"`)
+	}
+
+	return {
+		showStatusPill:
+			typeof source.showStatusPill === 'boolean' ? source.showStatusPill : UI_DEFAULTS.showStatusPill,
+		settingsMode,
+	}
+}
+
 /** Resolve the complete settings object from explicit config and environment. */
 export function resolveSettings(
 	config: Record<string, unknown> = {},
@@ -481,13 +733,19 @@ export function resolveSettings(
 	if (presetResolution.warning !== null) warnings.push(presetResolution.warning)
 	const preset = presetResolution.name
 
-	const merged = deepMerge(deepMerge(cloneValue(PRESETS[preset]) as Record<string, unknown>, parsed.config), explicit)
+	const presetBase = cloneValue(PRESETS[preset]) as Record<string, unknown>
+	const presetLayer = presetResolution.legacyObserve ? { ...presetBase, observeOnly: true } : presetBase
+	const merged = deepMerge(deepMerge(presetLayer, parsed.config), explicit)
 
 	const plan = resolvePlan(merged)
 	const guards = resolveGuards(merged)
 	const offload = resolveOffload(merged)
 	const recall = resolveRecall(merged)
 	const ledger = resolveLedger(merged)
+	const storage = resolveStorage(merged)
+	const debug = resolveDebug(merged, warnings)
+	const update = resolveUpdate(merged, warnings)
+	const ui = resolveUi(merged, warnings)
 
 	let sessionScope: SessionScope = 'all'
 	if (merged.sessionScope === 'all' || merged.sessionScope === 'subagent') sessionScope = merged.sessionScope
@@ -500,6 +758,7 @@ export function resolveSettings(
 		? merged.disabledWorkspaces.filter((entry): entry is string => typeof entry === 'string')
 		: []
 	const budget = resolveBudget(plan, merged)
+	const windowOverridden = hasWindowOverride(explicit) || hasWindowOverride(parsed.config)
 
 	return {
 		preset,
@@ -513,10 +772,15 @@ export function resolveSettings(
 		offload,
 		recall,
 		ledger,
+		storage,
+		debug,
+		update,
+		ui,
 		sessionScope,
 		disabledWorkspaces,
 		budget,
 		budgetReconciled: budget.maxTokens === budget.headroomTokens,
+		windowOverridden,
 		warnings,
 	}
 }

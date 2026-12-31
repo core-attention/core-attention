@@ -83,6 +83,10 @@ export interface LogIndexOptions {
 	retrieverFactory?: RetrieverFactory
 }
 
+export interface LogIndexReconfigureOptions extends LogIndexOptions {}
+
+const DEFAULT_BM25_FACTORY: RetrieverFactory = () => new BM25Index()
+
 function isThenable<T = unknown>(value: unknown): value is PromiseLike<T> {
 	return (
 		value !== null &&
@@ -117,19 +121,49 @@ function normalizeSearchResult(result: Map<string, number> | RetrieverMatch[]): 
  * Incremental per-session retriever over {@link SessionLogPort}.
  */
 export class LogIndex {
-	readonly salienceWeight: number
-	readonly halfLifeSeqs: number
-	readonly retrieverFactory: RetrieverFactory
+	salienceWeight: number
+	halfLifeSeqs: number
+	retrieverFactory: RetrieverFactory
 	readonly sessions = new Map<string, SessionIndexState>()
 
 	constructor(options: LogIndexOptions = {}) {
 		this.salienceWeight = numberOr(options.salienceWeight, DEFAULT_SALIENCE_WEIGHT)
 		this.halfLifeSeqs = numberOr(options.halfLifeSeqs, DEFAULT_HALF_LIFE_SEQS, true)
-		const factory = options.retrieverFactory ?? (() => new BM25Index())
+		const factory = options.retrieverFactory ?? DEFAULT_BM25_FACTORY
 		if (typeof factory !== 'function') {
 			throw new TypeError('options.retrieverFactory must be a function returning a retriever')
 		}
 		this.retrieverFactory = factory
+	}
+
+	/**
+	 * Hot-update ranking parameters and/or the retriever factory. Replacing the
+	 * factory disposes every existing per-session retriever and drops cached
+	 * docs/vectors so the next search re-indexes with the new retriever.
+	 */
+	reconfigure(options: LogIndexReconfigureOptions = {}): void {
+		if (options === null || typeof options !== 'object') return
+		if (Object.prototype.hasOwnProperty.call(options, 'salienceWeight')) {
+			this.salienceWeight = numberOr(options.salienceWeight, DEFAULT_SALIENCE_WEIGHT)
+		}
+		if (Object.prototype.hasOwnProperty.call(options, 'halfLifeSeqs')) {
+			this.halfLifeSeqs = numberOr(options.halfLifeSeqs, DEFAULT_HALF_LIFE_SEQS, true)
+		}
+		if (Object.prototype.hasOwnProperty.call(options, 'retrieverFactory')) {
+			const next =
+				typeof options.retrieverFactory === 'function' ? options.retrieverFactory : DEFAULT_BM25_FACTORY
+			if (next !== this.retrieverFactory) {
+				for (const state of this.sessions.values()) {
+					try {
+						state.index.dispose?.()
+					} catch {
+						// Lifecycle cleanup must never prevent re-indexing.
+					}
+				}
+				this.sessions.clear()
+				this.retrieverFactory = next
+			}
+		}
 	}
 
 	docsFor(log: SessionLogPort): IndexedDoc[] {

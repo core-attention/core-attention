@@ -9,8 +9,11 @@
  * @module @core-attention/runtime/orchestrator
  */
 
+import { createHash } from 'node:crypto'
 import {
+	PRESETS,
 	SessionWindow,
+	account,
 	buildOffloadPreview,
 	estimateTokens,
 	evaluateTransitionGuards,
@@ -34,18 +37,23 @@ import {
 } from '@core-attention/core'
 import type {
 	ClassifiedNode,
+	DecisionEvent,
 	GuardPolicy,
 	HarnessHostPort,
 	NormalizedUsage,
 	OffloadPolicy,
+	PresetName,
 	ResolvedSettings,
 	RetrieverFactory,
 	SessionLogPort,
 	SpanCommitResult,
 	Tier,
+	WindowPlan,
 	WindowSnapshot,
 } from '@core-attention/core'
 import { CoreMemoryStore } from './core-memory.js'
+import { DebugLog } from './debug-log.js'
+import type { DebugLevel } from './debug-log.js'
 import { Ledger } from './ledger.js'
 import { LogIndex, NON_INDEXED_TOOLS, readHistory as readHistoryFromLog, renderHits } from './log-index.js'
 import { protocolText } from './prompt-protocol.js'
@@ -77,6 +85,19 @@ export interface OrchestratorOptions {
 	config?: Record<string, unknown>
 	env?: Record<string, string | undefined>
 	retrieverFactory?: RetrieverFactory
+	/** Human-readable retriever mode recorded in debug recall events (e.g. `hybrid(bge-m3)`). */
+	retrieverMode?: string
+	debugLog?: DebugLog
+}
+
+export interface OrchestratorReconfigureOptions {
+	retrieverFactory?: RetrieverFactory
+	retrieverMode?: string
+}
+
+export interface ReconfigureResult {
+	/** Field paths that could not be applied without a full plugin reload. */
+	requiresReload: string[]
 }
 
 export interface LocalFoldOutput {
@@ -85,23 +106,114 @@ export interface LocalFoldOutput {
 	logFraction: number
 }
 
+const WINDOW_KEYS = ['coreMemory', 'heavy', 'mid', 'light', 'work'] as const
+
+function finiteNonNegative(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined
+}
+
+/** Overlay a budget preset window profile on top of the base plan. */
+function applyPresetWindow(base: WindowPlan, preset: PresetName): WindowPlan {
+	const spec = PRESETS[preset]
+	const windowSpec =
+		spec && typeof spec === 'object' ? (spec as { window?: unknown }).window : undefined
+	if (windowSpec === null || typeof windowSpec !== 'object' || Array.isArray(windowSpec)) return base
+	const next: WindowPlan = { ...base }
+	for (const key of WINDOW_KEYS) {
+		const value = finiteNonNegative((windowSpec as Record<string, unknown>)[key])
+		if (value !== undefined) next[key] = value
+	}
+	return next
+}
+
+function sameEmbedding(
+	a: ResolvedSettings['recall']['embedding'],
+	b: ResolvedSettings['recall']['embedding'],
+): boolean {
+	return (
+		a.enabled === b.enabled &&
+		a.baseURL === b.baseURL &&
+		a.model === b.model &&
+		a.apiKeyEnv === b.apiKeyEnv &&
+		a.apiKey === b.apiKey &&
+		a.dimensions === b.dimensions &&
+		a.timeoutMs === b.timeoutMs &&
+		a.vectorWeight === b.vectorWeight &&
+		a.rrfK === b.rrfK
+	)
+}
+
+function sameLedger(a: ResolvedSettings['ledger'], b: ResolvedSettings['ledger']): boolean {
+	return (
+		a.enabled === b.enabled &&
+		a.path === b.path &&
+		a.maxBytes === b.maxBytes &&
+		a.rotateKeep === b.rotateKeep
+	)
+}
+
+function safeHash(text: string): string {
+	try {
+		return createHash('sha256').update(text).digest('hex').slice(0, 16)
+	} catch {
+		return ''
+	}
+}
+
+function normalizeDecisionField(value: unknown): unknown {
+	if (typeof value === 'string' && value.length > 0) return value
+	if (value === undefined || value === null || value === '') return 'unknown'
+	return String(value)
+}
+
+const DECISION_SUMMARY_KEYS = [
+	'action',
+	'reason',
+	'op',
+	'to',
+	'span',
+	'fromTokens',
+	'accountedTokens',
+	'cap',
+	'step',
+	'preset',
+	'observeOnly',
+	'detail',
+] as const
+
+const DECISION_VERBOSE_KEYS = [
+	'prefixTokens',
+	'retainedTailTokens',
+	'fromCount',
+	'tier',
+	'gate',
+	'allowed',
+	'phase',
+	'candidates',
+] as const
+
 export class AttentionOrchestrator {
-	readonly settings: ResolvedSettings
-	readonly guards: GuardPolicy
-	readonly offload: OffloadPolicy
+	settings: ResolvedSettings
+	guards: GuardPolicy
+	offload: OffloadPolicy
 	readonly logIndex: LogIndex
 	readonly coreMemory: CoreMemoryStore
-	readonly ledger: Ledger
+	ledger: Ledger
+	readonly debug: DebugLog
+	private _retrieverMode: string
 
 	private readonly _windows = new Map<string, SessionWindow>()
 	private readonly _recallSignatures = new Map<string, { signature: string }>()
 	private readonly _recallTriggers = new Map<string, { userSeq: number; transitionCount: number }>()
 	private readonly _usageState = new Map<string, { scannedTo: number; records: NormalizedUsage[] }>()
+	private readonly _frozenSessions = new Set<string>()
+	private readonly _presetOverrides = new Map<string, PresetName>()
 
 	constructor(options: OrchestratorOptions = {}) {
 		this.settings = options.settings ?? resolveSettings(options.config ?? {}, options.env ?? process.env)
 		this.guards = this.settings.guards
 		this.offload = resolveOffloadPolicy(this.settings.offload)
+		this._retrieverMode = options.retrieverMode ?? (options.retrieverFactory ? 'custom' : 'bm25')
 		this.logIndex = new LogIndex({
 			salienceWeight: this.settings.recall.salienceWeight,
 			halfLifeSeqs: this.settings.recall.halfLifeSeqs,
@@ -109,6 +221,173 @@ export class AttentionOrchestrator {
 		})
 		this.coreMemory = new CoreMemoryStore({ maxTokens: this.settings.plan.coreMemory })
 		this.ledger = new Ledger({ ...this.settings.ledger })
+		this.debug =
+			options.debugLog ??
+			new DebugLog({
+				getSettings: () => this.settings.debug,
+			})
+	}
+
+	get retrieverMode(): string {
+		return this._retrieverMode
+	}
+
+	private _debug(
+		kind: string,
+		payload: Record<string, unknown>,
+		opts: { level?: DebugLevel; sessionId?: string } = {},
+	): void {
+		try {
+			this.debug.record(kind, payload, opts)
+		} catch {
+			// Debug logging must never interfere with compaction/recall.
+		}
+	}
+
+	private _debugEnabled(): boolean {
+		try {
+			return this.debug.enabled()
+		} catch {
+			return false
+		}
+	}
+
+	private _debugVerbose(): boolean {
+		try {
+			return this.debug.verbose()
+		} catch {
+			return false
+		}
+	}
+
+	private _previewField(text: string, key = 'contentPreview'): Record<string, unknown> {
+		try {
+			if (!this.debug.enabled()) return {}
+			const preview = this.debug.preview(text)
+			return preview === undefined ? {} : { [key]: preview }
+		} catch {
+			return {}
+		}
+	}
+
+	/**
+	 * Effective settings for one session, applying a temporary preset override
+	 * (window plan only; legacy `observe` also forces observeOnly).
+	 */
+	effectiveSettingsFor(sessionId: string): ResolvedSettings {
+		const id = String(sessionId)
+		const override = this._presetOverrides.get(id)
+		if (override === undefined) return this.settings
+		const plan: ResolvedSettings['plan'] = {
+			...applyPresetWindow(this.settings.plan, override),
+			guards: { ...this.settings.guards },
+			offload: {
+				enabled: this.settings.offload.enabled,
+				thresholdTokens: this.settings.offload.thresholdTokens,
+			},
+		}
+		return {
+			...this.settings,
+			preset: override,
+			observeOnly: override === 'observe' ? true : this.settings.observeOnly,
+			plan,
+		}
+	}
+
+	/** Effective window plan for one session (preset override applied). */
+	planFor(sessionId: string): WindowPlan {
+		return this.effectiveSettingsFor(sessionId).plan
+	}
+
+	/** Freeze/unfreeze regular pressure compaction for one session. */
+	setSessionFrozen(sessionId: string, frozen: boolean): void {
+		const id = String(sessionId)
+		if (id === '') return
+		const next = frozen === true
+		const changed = next ? !this._frozenSessions.has(id) : this._frozenSessions.has(id)
+		if (next) this._frozenSessions.add(id)
+		else this._frozenSessions.delete(id)
+		if (changed) this._debug('session', { event: next ? 'frozen' : 'unfrozen' }, { sessionId: id })
+	}
+
+	isSessionFrozen(sessionId: string): boolean {
+		return this._frozenSessions.has(String(sessionId))
+	}
+
+	/** Set or clear a temporary per-session preset override. */
+	setSessionPreset(sessionId: string, preset: PresetName | null): void {
+		const id = String(sessionId)
+		if (id === '') throw new RangeError('sessionId is required')
+		if (preset === null) {
+			const had = this._presetOverrides.delete(id)
+			const win = this._windows.get(id)
+			if (win !== undefined) win.plan = this.planFor(id)
+			if (had) this._debug('session', { event: 'preset-cleared' }, { sessionId: id })
+			return
+		}
+		if (typeof preset !== 'string' || !Object.hasOwn(PRESETS, preset)) {
+			throw new RangeError(`unknown preset ${JSON.stringify(preset)}`)
+		}
+		this._presetOverrides.set(id, preset)
+		const win = this._windows.get(id)
+		if (win !== undefined) win.plan = this.planFor(id)
+		this._debug('session', { event: 'preset-set', preset }, { sessionId: id })
+	}
+
+	getSessionPreset(sessionId: string): PresetName | null {
+		return this._presetOverrides.get(String(sessionId)) ?? null
+	}
+
+	effectivePresetFor(sessionId: string): PresetName {
+		return this._presetOverrides.get(String(sessionId)) ?? this.settings.preset
+	}
+
+	/** Replace the per-session retriever factory (e.g. after embedding config changes). */
+	setRetrieverFactory(factory?: RetrieverFactory, mode?: string): void {
+		this.logIndex.reconfigure({ retrieverFactory: factory })
+		if (typeof mode === 'string') {
+			this._retrieverMode = mode
+		} else {
+			this._retrieverMode = factory ? 'custom' : 'bm25'
+		}
+	}
+
+	/**
+	 * Apply new resolved settings without rebuilding per-session state.
+	 * Returns field paths that could not be hot-applied.
+	 */
+	reconfigure(
+		settings: ResolvedSettings,
+		options: OrchestratorReconfigureOptions | RetrieverFactory = {},
+	): ReconfigureResult {
+		const normalized: OrchestratorReconfigureOptions =
+			typeof options === 'function' ? { retrieverFactory: options } : options ?? {}
+		const previous = this.settings
+		this.settings = settings
+		this.guards = settings.guards
+		this.offload = resolveOffloadPolicy(settings.offload)
+		const requiresReload: string[] = []
+
+		const embeddingChanged = !sameEmbedding(previous.recall.embedding, settings.recall.embedding)
+		const hasRetrieverFactory = Object.prototype.hasOwnProperty.call(normalized, 'retrieverFactory')
+		this.logIndex.reconfigure({
+			salienceWeight: settings.recall.salienceWeight,
+			halfLifeSeqs: settings.recall.halfLifeSeqs,
+			...(hasRetrieverFactory ? { retrieverFactory: normalized.retrieverFactory } : {}),
+		})
+		if (embeddingChanged && !hasRetrieverFactory) requiresReload.push('recall.embedding')
+		if (typeof normalized.retrieverMode === 'string') this._retrieverMode = normalized.retrieverMode
+
+		if (settings.plan.coreMemory !== previous.plan.coreMemory) {
+			this.coreMemory.setMaxTokens(settings.plan.coreMemory)
+		}
+		if (!sameLedger(previous.ledger, settings.ledger)) {
+			this.ledger.reconfigure({ ...settings.ledger })
+		}
+		for (const [id, win] of this._windows) {
+			win.plan = this.planFor(id)
+		}
+		return { requiresReload }
 	}
 
 	/** Per-session convergence state, created on demand. */
@@ -116,7 +395,7 @@ export class AttentionOrchestrator {
 		const id = String(sessionId)
 		let win = this._windows.get(id)
 		if (win === undefined) {
-			win = new SessionWindow(this.settings.plan)
+			win = new SessionWindow(this.planFor(id))
 			this._windows.set(id, win)
 		}
 		return win
@@ -127,12 +406,50 @@ export class AttentionOrchestrator {
 		try {
 			this.syncUsage(host.log)
 			const surface = host.classifySurface()
+			const effective = this.effectiveSettingsFor(host.sessionId)
+			const win = this.windowFor(host.sessionId)
+			win.plan = effective.plan
 			this.ledger.window(
 				surface,
-				this.settings.plan,
+				effective.plan,
 				{ sessionId: host.sessionId, turn: 'pre-step' },
-				this.windowFor(host.sessionId).snapshot(),
+				win.snapshot(),
 			)
+			if (this._debugEnabled()) {
+				const stats = account(surface, effective.plan)
+				this._debug(
+					'window',
+					{
+						turn: 'pre-step',
+						total: stats.total,
+						work: stats.work,
+						cap: stats.cap,
+						overBudget: stats.overBudget,
+						tierTokens: stats.tierTokens,
+						tierCounts: stats.tierCounts,
+						step: win.step,
+						saturated: win.saturated,
+					},
+					{ sessionId: host.sessionId },
+				)
+				if (this._debugVerbose()) {
+					this._debug(
+						'window',
+						{
+							turn: 'pre-step',
+							step: win.step,
+							nodes: surface.map((node) => ({
+								seq: node.seq,
+								kind: node.kind,
+								tier: node.tier ?? null,
+								type: node.type ?? null,
+								tokens: node.tokens,
+							})),
+						},
+						{ level: 'verbose', sessionId: host.sessionId },
+					)
+				}
+			}
 		} catch (error) {
 			host.warn?.('window accounting failed', error)
 		}
@@ -217,6 +534,8 @@ export class AttentionOrchestrator {
 		this._recallSignatures.delete(id)
 		this._recallTriggers.delete(id)
 		this._usageState.delete(id)
+		this._frozenSessions.delete(id)
+		this._presetOverrides.delete(id)
 		this.logIndex.forget(id)
 		this.coreMemory.forget(id)
 	}
@@ -225,9 +544,10 @@ export class AttentionOrchestrator {
 	windowSnapshot(host: HarnessHostPort): WindowSnapshot {
 		this.syncUsage(host.log)
 		const surface = host.classifySurface()
-		const plan = this.settings.plan
+		const plan = this.planFor(host.sessionId)
 		const accounted = accountedTokens(surface)
 		const win = this.windowFor(host.sessionId)
+		win.plan = plan
 		const stats = win.snapshot().stats
 		const tiers: Record<string, { tokens: number; count: number }> = {}
 		for (const node of surface) {
@@ -328,30 +648,61 @@ export class AttentionOrchestrator {
 		return protocolText(core)
 	}
 
+	private _recordDecision(event: DecisionEvent = {}): void {
+		const source = event && typeof event === 'object' ? event : {}
+		this.ledger.decision(source)
+		if (!this._debugEnabled()) return
+		const sessionId = typeof source.sessionId === 'string' && source.sessionId !== '' ? source.sessionId : undefined
+		const summary: Record<string, unknown> = {
+			action: normalizeDecisionField(source.action),
+			reason: normalizeDecisionField(source.reason),
+		}
+		for (const key of DECISION_SUMMARY_KEYS) {
+			if (key === 'action' || key === 'reason') continue
+			const value = (source as Record<string, unknown>)[key]
+			if (value !== undefined) summary[key] = value
+		}
+		const verbose: Record<string, unknown> = {
+			action: summary.action,
+			reason: summary.reason,
+		}
+		for (const key of DECISION_VERBOSE_KEYS) {
+			const value = (source as Record<string, unknown>)[key]
+			if (value !== undefined) verbose[key] = value
+		}
+		const opts = sessionId === undefined ? {} : { sessionId }
+		this._debug('decision', summary, opts)
+		this._debug('decision', verbose, { ...opts, level: 'verbose' })
+	}
+
 	/**
 	 * Run the complete pressure-compaction pipeline for one host step.
 	 * Idempotent on unchanged input.
 	 */
 	async handlePressure(host: HarnessHostPort, signal?: AbortSignal): Promise<SpanCommitResult | null> {
-		const plan = this.settings.plan
+		const sessionId = host.sessionId
+		if (this.isSessionFrozen(sessionId)) return null
+
+		const effective = this.effectiveSettingsFor(sessionId)
+		const plan = effective.plan
 		if (!plan.auto) return null
 
-		if (this.settings.sessionScope === 'subagent' && host.origin !== 'subagent') return null
+		if (effective.sessionScope === 'subagent' && host.origin !== 'subagent') return null
 
 		const cwd = String(host.cwd ?? '')
-		for (const prefix of this.settings.disabledWorkspaces) {
+		for (const prefix of effective.disabledWorkspaces) {
 			if (cwd === prefix || cwd.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)) return null
 		}
 
-		const win = this.windowFor(host.sessionId)
-		const sessionId = host.sessionId
+		const win = this.windowFor(sessionId)
+		win.plan = plan
 		const cap = windowCap(plan)
-		const observeOnly = this.settings.observeOnly
+		const observeOnly = effective.observeOnly
 
 		this.syncUsage(host.log)
 
 		if (!observeOnly) {
-			if (this.settings.recall.enabled) await this._injectRecallBlock(host)
+			if (effective.recall.enabled) await this._injectRecallBlock(host)
 			if (typeof host.pruneToolResults === 'function') {
 				try {
 					host.pruneToolResults()
@@ -365,10 +716,10 @@ export class AttentionOrchestrator {
 
 		if (this.offload.enabled) {
 			try {
-				await this._scanOffloads(host, signal, { observe: observeOnly })
+				await this._scanOffloads(host, signal, { observe: observeOnly, plan })
 			} catch (error) {
 				host.warn?.('offload scan failed', error)
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'failed',
 					reason: 'classify-error',
 					detail: errorMessage(error),
@@ -389,7 +740,7 @@ export class AttentionOrchestrator {
 			accounted = accountedTokens(surface)
 		} catch (error) {
 			host.warn?.('classification failed', error)
-			this.ledger.decision({
+			this._recordDecision({
 				action: 'failed',
 				reason: 'classify-error',
 				detail: errorMessage(error),
@@ -402,19 +753,55 @@ export class AttentionOrchestrator {
 			return null
 		}
 
+		if (this._debugEnabled()) {
+			const stats = account(surface, plan)
+			this._debug(
+				'window',
+				{
+					turn: 'pressure',
+					total: stats.total,
+					work: stats.work,
+					cap: stats.cap,
+					overBudget: stats.overBudget,
+					tierTokens: stats.tierTokens,
+					tierCounts: stats.tierCounts,
+					step: win.step,
+					saturated: win.saturated,
+				},
+				{ sessionId },
+			)
+			if (this._debugVerbose()) {
+				this._debug(
+					'window',
+					{
+						turn: 'pressure',
+						step: win.step,
+						nodes: surface.map((node) => ({
+							seq: node.seq,
+							kind: node.kind,
+							tier: node.tier ?? null,
+							type: node.type ?? null,
+							tokens: node.tokens,
+						})),
+					},
+					{ level: 'verbose', sessionId },
+				)
+			}
+		}
+
 		const emergency = isEmergency(accounted, this.guards)
 		const verdict = win.shouldCompact(accounted, plan, { emergency })
 		if (!verdict.allowed) {
 			win.stats.declined = (win.stats.declined ?? 0) + 1
 			win.stats[`declined_${verdict.reason}`] = (win.stats[`declined_${verdict.reason}`] ?? 0) + 1
-			this.ledger.decision({
+			this._recordDecision({
 				action: 'decline',
 				reason: verdict.reason,
 				sessionId,
 				step: win.step,
 				accountedTokens: accounted,
 				cap,
-				preset: this.settings.preset,
+				preset: effective.preset,
 				observeOnly,
 			})
 			return null
@@ -432,18 +819,33 @@ export class AttentionOrchestrator {
 			const transition = planNextTransition(surface, plan, before, after)
 			if (!transition) {
 				win.stats.declined += 1
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'decline',
 					reason: 'no-transition',
 					sessionId,
 					step: win.step,
 					accountedTokens: accounted,
 					cap,
-					preset: this.settings.preset,
+					preset: effective.preset,
 					observeOnly,
 				})
 				break
 			}
+
+			this._debug(
+				'decision',
+				{
+					phase: 'candidate',
+					op: transition.op,
+					to: transition.to,
+					span: [transition.start, transition.end],
+					fromTokens: transition.fromTok,
+					fromCount: transition.fromCount,
+					accountedTokens: accounted,
+					cap,
+				},
+				{ level: 'verbose', sessionId },
+			)
 
 			const guard = evaluateTransitionGuards({
 				nodes: surface,
@@ -451,10 +853,24 @@ export class AttentionOrchestrator {
 				accountedTokens: accounted,
 				policy: this.guards,
 			})
+			this._debug(
+				'decision',
+				{
+					phase: 'guard',
+					allowed: guard.allowed,
+					reason: guard.reason,
+					prefixTokens: guard.prefixTokens,
+					retainedTailTokens: guard.retainedTailTokens,
+					op: transition.op,
+					to: transition.to,
+					span: [transition.start, transition.end],
+				},
+				{ level: 'verbose', sessionId },
+			)
 			if (!guard.allowed) {
 				win.stats.declined = (win.stats.declined ?? 0) + 1
 				win.stats[`declined_${guard.reason}`] = (win.stats[`declined_${guard.reason}`] ?? 0) + 1
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'decline',
 					reason: guard.reason,
 					sessionId,
@@ -472,7 +888,7 @@ export class AttentionOrchestrator {
 			}
 
 			if (observeOnly) {
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'observe',
 					reason: `would-${transition.op}`,
 					sessionId,
@@ -508,7 +924,7 @@ export class AttentionOrchestrator {
 				win.noteFailedAttempt(accounted)
 				win.stats.declined += 1
 				win.stats['declined_failed-attempt'] = (win.stats['declined_failed-attempt'] ?? 0) + 1
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'failed',
 					reason: 'compact-error',
 					detail: errorMessage(error),
@@ -529,7 +945,7 @@ export class AttentionOrchestrator {
 				accounted = accountedTokens(surface)
 			} catch (error) {
 				host.warn?.('classification failed', error)
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'failed',
 					reason: 'classify-error',
 					detail: errorMessage(error),
@@ -544,7 +960,22 @@ export class AttentionOrchestrator {
 
 			win.recordTransition({ beforeTokens, afterTokens: accounted })
 			this.ledger.transition({ ...transition, sessionId }, result)
-			this.ledger.decision({
+			this._debug(
+				'transition',
+				{
+					op: transition.op,
+					to: transition.to,
+					span: [transition.start, transition.end],
+					fromTokens: transition.fromTok,
+					fromCount: transition.fromCount,
+					shadowedTokens: result?.shadowedTokenCount ?? null,
+					beforeTokens,
+					afterTokens: accounted,
+					saturated: win.saturated,
+				},
+				{ sessionId },
+			)
+			this._recordDecision({
 				action: 'commit',
 				reason: transition.op === 'demote' ? 'demoted' : 'merged',
 				sessionId,
@@ -573,15 +1004,62 @@ export class AttentionOrchestrator {
 			if (prev && prev.userSeq === latest.seq && prev.transitionCount === transitionCount) return
 			this._recallTriggers.set(host.sessionId, { userSeq: latest.seq, transitionCount })
 			await this.logIndex.ensureAsync(host.log)
-			const hits = await this.logIndex.searchAsync(host.log, latest.text, this.settings.recall.injectTopK)
+			const injectTopK = this.settings.recall.injectTopK
+			const hits = await this.logIndex.searchAsync(host.log, latest.text, injectTopK)
 			const signature = recallSignature(hits)
-			if (!shouldWriteRecallBlock({ signature, current: this._recallSignatures.get(host.sessionId) })) return
-			const text = renderRecallBlock(hits, this.settings.recall.maxBlockTokens, estimateTokens)
-			if (!text) return
-			host.injectRecallBlock(text)
-			this._recallSignatures.set(host.sessionId, { signature })
+			const shouldWrite = shouldWriteRecallBlock({
+				signature,
+				current: this._recallSignatures.get(host.sessionId),
+			})
+			const text = shouldWrite
+				? renderRecallBlock(hits, this.settings.recall.maxBlockTokens, estimateTokens)
+				: ''
+			const injected = shouldWrite && text.length > 0
+			if (injected) {
+				host.injectRecallBlock(text)
+				this._recallSignatures.set(host.sessionId, { signature })
+			}
+			if (this._debugEnabled()) {
+				const recallRecord: Record<string, unknown> = {
+					queryChars: latest.text.length,
+					queryHash: safeHash(latest.text),
+					topK: injectTopK,
+					hits: hits.length,
+					injected,
+					injectionChars: text.length,
+					signature,
+					retriever: this._retrieverMode,
+					...this._previewField(latest.text, 'queryPreview'),
+				}
+				this._debug('recall', recallRecord, { sessionId: host.sessionId })
+				if (this._debugVerbose()) {
+					this._debug(
+						'recall',
+						{
+							hits: hits.map((hit) => ({
+								seq: hit.doc.seq,
+								score: hit.score,
+								type: hit.doc.type,
+								name: hit.doc.name ?? null,
+								...this._previewField(hit.doc.text, 'contentPreview'),
+							})),
+							signature,
+							injected,
+						},
+						{ level: 'verbose', sessionId: host.sessionId },
+					)
+				}
+			}
 		} catch (error) {
 			host.warn?.('recall injection failed', error)
+			this._debug(
+				'error',
+				{
+					scope: 'recall',
+					message: errorMessage(error),
+				},
+				{ sessionId: host.sessionId },
+			)
 		}
 	}
 
@@ -596,11 +1074,12 @@ export class AttentionOrchestrator {
 	private async _scanOffloads(
 		host: HarnessHostPort,
 		signal: AbortSignal | undefined,
-		{ observe }: { observe: boolean },
+		{ observe, plan }: { observe: boolean; plan?: WindowPlan },
 	): Promise<void> {
 		const win = this.windowFor(host.sessionId)
 		const sessionId = host.sessionId
-		const cap = windowCap(this.settings.plan)
+		const effectivePlan = plan ?? this.planFor(sessionId)
+		const cap = windowCap(effectivePlan)
 		const surface = host.classifySurface()
 		let accounted = accountedTokens(surface)
 		const candidates = surface.filter((node) => node.kind === 'work' && node.type === 'tool/result')
@@ -619,6 +1098,17 @@ export class AttentionOrchestrator {
 				isError: event.isError === true,
 				policy: this.offload,
 			})
+			this._debug(
+				'offload',
+				{
+					phase: 'evaluate',
+					seq,
+					tokens: node.tokens,
+					reason: decision.reason,
+					offload: decision.offload,
+				},
+				{ level: 'verbose', sessionId },
+			)
 			if (!decision.offload) continue
 			const preview = buildOffloadPreview({
 				seq,
@@ -632,7 +1122,7 @@ export class AttentionOrchestrator {
 			offloads += 1
 
 			if (observe) {
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'observe',
 					reason: `would-offload-${decision.reason}`,
 					op: 'offload',
@@ -643,8 +1133,34 @@ export class AttentionOrchestrator {
 					sessionId,
 					step: win.step,
 				})
+				this._debug(
+					'offload',
+					{
+						phase: 'observe',
+						seq,
+						tokens: node.tokens,
+						previewChars: preview.text.length,
+						reason: decision.reason,
+						accountedTokens: accounted,
+						cap,
+						...this._previewField(event.text),
+					},
+					{ sessionId },
+				)
 				continue
 			}
+
+			this._debug(
+				'offload',
+				{
+					phase: 'attempt',
+					seq,
+					tokens: node.tokens,
+					previewChars: preview.text.length,
+					reason: decision.reason,
+				},
+				{ sessionId },
+			)
 
 			try {
 				await host.commitSpan(
@@ -659,7 +1175,7 @@ export class AttentionOrchestrator {
 				)
 			} catch (error) {
 				host.warn?.('offload commit failed', error)
-				this.ledger.decision({
+				this._recordDecision({
 					action: 'failed',
 					reason: 'offload-error',
 					detail: errorMessage(error),
@@ -671,13 +1187,25 @@ export class AttentionOrchestrator {
 					sessionId,
 					step: win.step,
 				})
+				this._debug(
+					'offload',
+					{
+						phase: 'failed',
+						seq,
+						tokens: node.tokens,
+						previewChars: preview.text.length,
+						reason: decision.reason,
+						detail: errorMessage(error),
+					},
+					{ sessionId },
+				)
 				continue
 			}
 
 			win.stats.offloads = (win.stats.offloads ?? 0) + 1
 			const updated = host.classifySurface()
 			accounted = accountedTokens(updated)
-			this.ledger.decision({
+			this._recordDecision({
 				action: 'commit',
 				reason: `offload-${decision.reason}`,
 				op: 'offload',
@@ -689,6 +1217,21 @@ export class AttentionOrchestrator {
 				sessionId,
 				step: win.step,
 			})
+			this._debug(
+				'offload',
+				{
+					phase: 'commit',
+					seq,
+					tokens: node.tokens,
+					previewChars: preview.text.length,
+					savedTokens: preview.savedTokens,
+					reason: decision.reason,
+					accountedTokens: accounted,
+					cap,
+					...this._previewField(event.text),
+				},
+				{ sessionId },
+			)
 		}
 	}
 }

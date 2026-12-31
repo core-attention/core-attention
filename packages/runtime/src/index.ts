@@ -4,6 +4,7 @@
  */
 
 export * from './storage.js'
+export * from './debug-log.js'
 export * from './ledger.js'
 export * from './log-index.js'
 export * from './core-memory.js'

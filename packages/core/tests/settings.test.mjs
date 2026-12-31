@@ -12,6 +12,8 @@ import { test } from 'node:test'
 
 import { resolvePlan, windowCap } from '../dist/index.js'
 import {
+	BUDGET_PRESETS,
+	DEFAULT_DEBUG_EVENTS,
 	DEFAULT_PRESET,
 	ENV,
 	PRESETS,
@@ -21,19 +23,29 @@ import {
 	resolveSettings,
 } from '../dist/index.js'
 
-const DEFAULT_CAP = 172032 // 8192 + 65536 + 32768 + 0 + 65536
-const TIGHT_CAP = 139264 // tight preset replaces work 65536 with 32768
+const DEFAULT_CAP = 90112 // fusion: 8192 + 8192 + 8192 + 0 + 65536
+const TIGHT_CAP = 45056 // tight: 4096 + 4096 + 4096 + 0 + 32768
+const LONG_CAP = 172032 // long: 16384 + 32768 + 16384 + 0 + 106496
+const ULTRA_CAP = 245760 // ultra: 32768 + 32768 + 16384 + 0 + 163840
+
+const EXPECTED_PRESET_WINDOWS = {
+	tight: { coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 },
+	fusion: { coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 },
+	long: { coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 },
+	ultra: { coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 },
+}
 
 // ------------------------------------------------------------------ defaults
 
 test('defaults reproduce the shipped plugin behavior', () => {
 	const settings = resolveSettings({}, {})
-	const expectedPlan = resolvePlan({})
+	const expectedPlan = resolvePlan({ window: EXPECTED_PRESET_WINDOWS.fusion })
 
 	assert.equal(settings.preset, 'fusion')
 	assert.equal(settings.observeOnly, false)
+	assert.equal(settings.windowOverridden, false)
 	for (const [key, value] of Object.entries(expectedPlan)) {
-		assert.equal(settings.plan[key], value, `plan.${key} matches resolvePlan({})`)
+		assert.equal(settings.plan[key], value, `plan.${key} matches the fusion profile`)
 	}
 	assert.deepEqual(settings.plan.guards, {
 		minPrefixTokens: 0,
@@ -74,6 +86,19 @@ test('defaults reproduce the shipped plugin behavior', () => {
 		},
 	})
 	assert.deepEqual(settings.ledger, { enabled: true, path: '', maxBytes: 0, rotateKeep: 3 })
+	assert.deepEqual(settings.storage, { maxBytes: 0, rotateKeep: 3 })
+	assert.deepEqual(settings.debug, {
+		enabled: false,
+		level: 'summary',
+		events: [...DEFAULT_DEBUG_EVENTS],
+		includeContent: false,
+		maxPreviewChars: 200,
+		path: '',
+		maxBytes: 8388608,
+		rotateKeep: 2,
+	})
+	assert.deepEqual(settings.update, { channel: 'latest', autoCheck: true, registry: '' })
+	assert.deepEqual(settings.ui, { showStatusPill: true, settingsMode: 'simple' })
 	assert.equal(settings.sessionScope, 'all')
 	assert.deepEqual(settings.disabledWorkspaces, [])
 	assert.deepEqual(settings.budget, {
@@ -88,17 +113,40 @@ test('defaults reproduce the shipped plugin behavior', () => {
 
 test('exported constants are frozen and named as documented', () => {
 	assert.equal(DEFAULT_PRESET, 'fusion')
+	assert.deepEqual(BUDGET_PRESETS, ['tight', 'fusion', 'long', 'ultra'])
+	assert.deepEqual(DEFAULT_DEBUG_EVENTS, [
+		'window',
+		'decision',
+		'transition',
+		'offload',
+		'recall',
+		'embedding',
+		'tools',
+		'errors',
+		'config',
+	])
 	assert.ok(Object.isFrozen(PRESETS))
-	assert.ok(Object.isFrozen(PRESETS.fusion))
+	for (const name of ['tight', 'fusion', 'long', 'ultra']) {
+		assert.ok(Object.isFrozen(PRESETS[name]), `${name} preset is frozen`)
+		assert.ok(Object.isFrozen(PRESETS[name].window), `${name} preset window is frozen`)
+		assert.deepEqual(PRESETS[name], { window: EXPECTED_PRESET_WINDOWS[name] })
+	}
 	assert.ok(Object.isFrozen(PRESETS.observe))
-	assert.ok(Object.isFrozen(PRESETS.tight))
-	assert.ok(Object.isFrozen(PRESETS.tight.window))
-	assert.ok(Object.isFrozen(ENV))
 	assert.deepEqual(PRESETS.observe, { observeOnly: true })
-	assert.deepEqual(PRESETS.tight, { window: { work: 32768 } })
+	assert.ok(Object.isFrozen(ENV))
 	for (const name of Object.values(ENV)) assert.equal(typeof name, 'string')
 	assert.equal(ENV.preset, 'CORE_ATTENTION_PRESET')
 	assert.equal(ENV.offloadThreshold, 'CORE_ATTENTION_OFFLOAD_THRESHOLD')
+	assert.equal(ENV.debugEnabled, 'CORE_ATTENTION_DEBUG')
+	assert.equal(ENV.debugLevel, 'CORE_ATTENTION_DEBUG_LEVEL')
+	assert.equal(ENV.debugPath, 'CORE_ATTENTION_DEBUG_PATH')
+	assert.equal(ENV.debugIncludeContent, 'CORE_ATTENTION_DEBUG_INCLUDE_CONTENT')
+	assert.equal(ENV.debugMaxBytes, 'CORE_ATTENTION_DEBUG_MAX_BYTES')
+	assert.equal(ENV.debugRotateKeep, 'CORE_ATTENTION_DEBUG_ROTATE_KEEP')
+	assert.equal(ENV.updateChannel, 'CORE_ATTENTION_UPDATE_CHANNEL')
+	assert.equal(ENV.updateAutoCheck, 'CORE_ATTENTION_UPDATE_AUTO_CHECK')
+	assert.equal(ENV.uiShowStatusPill, 'CORE_ATTENTION_UI_SHOW_STATUS_PILL')
+	assert.equal(ENV.uiSettingsMode, 'CORE_ATTENTION_UI_SETTINGS_MODE')
 })
 
 // --------------------------------------------------------------- precedence
@@ -122,7 +170,7 @@ test('explicit config wins over environment', () => {
 
 test('environment wins over preset', () => {
 	const observe = resolveSettings({ preset: 'observe' }, { CORE_ATTENTION_OBSERVE_ONLY: 'false' })
-	assert.equal(observe.preset, 'observe')
+	assert.equal(observe.preset, 'fusion')
 	assert.equal(observe.observeOnly, false)
 
 	const tight = resolveSettings({ preset: 'tight' }, { CORE_ATTENTION_WORK: '80000' })
@@ -133,24 +181,75 @@ test('environment wins over preset', () => {
 	assert.equal(chosen.observeOnly, false)
 })
 
-test('preset observe sets observeOnly; explicit false still wins', () => {
-	assert.equal(resolveSettings({ preset: 'observe' }, {}).observeOnly, true)
+test('preset observe sets observeOnly and normalizes to fusion; explicit false still wins', () => {
+	const legacy = resolveSettings({ preset: 'observe' }, {})
+	assert.equal(legacy.preset, 'fusion')
+	assert.equal(legacy.observeOnly, true)
+	assert.equal(windowCap(legacy.plan), DEFAULT_CAP)
 	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, {}).observeOnly, false)
 	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, { CORE_ATTENTION_OBSERVE_ONLY: 'true' }).observeOnly, false)
-	assert.equal(resolveSettings({}, { CORE_ATTENTION_PRESET: 'observe' }).observeOnly, true)
+	const fromEnv = resolveSettings({}, { CORE_ATTENTION_PRESET: 'observe' })
+	assert.equal(fromEnv.preset, 'fusion')
+	assert.equal(fromEnv.observeOnly, true)
 })
 
-test('preset tight shrinks work while keeping other plan fields', () => {
+test('preset tight is a full 45K profile', () => {
 	const settings = resolveSettings({ preset: 'tight' }, {})
 	assert.equal(settings.preset, 'tight')
 	assert.equal(settings.plan.work, 32768)
-	assert.equal(settings.plan.mid, 32768)
-	assert.equal(settings.plan.heavy, 65536)
-	assert.equal(settings.plan.coreMemory, 8192)
+	assert.equal(settings.plan.mid, 4096)
+	assert.equal(settings.plan.heavy, 4096)
+	assert.equal(settings.plan.coreMemory, 4096)
+	assert.equal(settings.plan.light, 0)
 	assert.equal(windowCap(settings.plan), TIGHT_CAP)
 	assert.equal(settings.budget.maxTokens, TIGHT_CAP)
 	assert.equal(settings.budget.headroomTokens, TIGHT_CAP)
 	assert.equal(settings.budgetReconciled, true)
+	assert.equal(settings.windowOverridden, false)
+})
+
+test('all four budget presets carry complete window profiles and caps', () => {
+	const cases = [
+		['tight', TIGHT_CAP],
+		['fusion', DEFAULT_CAP],
+		['long', LONG_CAP],
+		['ultra', ULTRA_CAP],
+	]
+	for (const [preset, cap] of cases) {
+		const settings = resolveSettings({ preset }, {})
+		assert.equal(settings.preset, preset)
+		assert.deepEqual(
+			{
+				coreMemory: settings.plan.coreMemory,
+				heavy: settings.plan.heavy,
+				mid: settings.plan.mid,
+				light: settings.plan.light,
+				work: settings.plan.work,
+			},
+			EXPECTED_PRESET_WINDOWS[preset],
+			`${preset} window profile`,
+		)
+		assert.equal(windowCap(settings.plan), cap, `${preset} cap`)
+		assert.equal(settings.budget.maxTokens, cap)
+		assert.equal(settings.budget.headroomTokens, cap)
+		assert.equal(settings.windowOverridden, false)
+	}
+})
+
+test('explicit window fields override the preset and mark windowOverridden', () => {
+	const explicit = resolveSettings({ preset: 'tight', window: { work: 40000 } }, {})
+	assert.equal(explicit.plan.work, 40000)
+	assert.equal(explicit.plan.heavy, 4096)
+	assert.equal(explicit.windowOverridden, true)
+	assert.equal(explicit.budget.maxTokens, windowCap(explicit.plan))
+
+	const fromEnv = resolveSettings({ preset: 'fusion' }, { CORE_ATTENTION_WORK: '70000' })
+	assert.equal(fromEnv.plan.work, 70000)
+	assert.equal(fromEnv.windowOverridden, true)
+
+	const invalidOnly = resolveSettings({ preset: 'fusion', window: { work: -5 } }, {})
+	assert.equal(invalidOnly.plan.work, 65536)
+	assert.equal(invalidOnly.windowOverridden, false)
 })
 
 test('deep merge keeps explicit nested fields and fills only missing ones', () => {
@@ -158,7 +257,7 @@ test('deep merge keeps explicit nested fields and fills only missing ones', () =
 	const presetPlusPartial = resolveSettings({ preset: 'tight', window: { heavy: 9000 } }, {})
 	assert.equal(presetPlusPartial.plan.work, 32768)
 	assert.equal(presetPlusPartial.plan.heavy, 9000)
-	assert.equal(presetPlusPartial.plan.mid, 32768)
+	assert.equal(presetPlusPartial.plan.mid, 4096)
 
 	// Different nesting levels across layers: env fills recall.enabled,
 	// explicit fills recall.topK, defaults supply the rest.
@@ -190,6 +289,7 @@ test('unknown preset falls back to fusion with a warning', () => {
 	assert.equal(fromEnv.preset, 'fusion')
 	assert.ok(fromEnv.warnings.some((warning) => warning.includes('turbo')))
 	assert.equal(fromEnv.plan.work, 65536)
+	assert.equal(windowCap(fromEnv.plan), DEFAULT_CAP)
 })
 
 // -------------------------------------------------------------- env parsing
@@ -468,6 +568,7 @@ test('ledger settings map from config, storage fallback, and env', () => {
 	assert.equal(storage.ledger.maxBytes, 1024)
 	assert.equal(storage.ledger.rotateKeep, 7)
 	assert.equal(storage.ledger.enabled, true)
+	assert.deepEqual(storage.storage, { maxBytes: 1024, rotateKeep: 7 })
 
 	const ledgerWins = resolveSettings(
 		{ ledger: { maxBytes: 100, rotateKeep: 2 }, storage: { maxBytes: 1024, rotateKeep: 7 } },
@@ -903,4 +1004,149 @@ test('resolveEmbeddingApiKey works end-to-end with resolveSettings', () => {
 
 	const none = resolveSettings({}, {})
 	assert.equal(resolveEmbeddingApiKey(none.recall.embedding, {}), '')
+})
+
+// ------------------------------------------------------- debug / update / ui
+
+test('debug defaults, explicit config, and env overrides resolve with validation', () => {
+	const configured = resolveSettings(
+		{
+			debug: {
+				enabled: true,
+				level: 'verbose',
+				events: ['window', 'decision', 'window', 'bogus', 'tool', 'error'],
+				includeContent: true,
+				maxPreviewChars: 0,
+				path: '/tmp/debug.jsonl',
+				maxBytes: 1024,
+				rotateKeep: 0,
+			},
+		},
+		{},
+	)
+	assert.deepEqual(configured.debug, {
+		enabled: true,
+		level: 'verbose',
+		events: ['window', 'decision', 'tools', 'errors'],
+		includeContent: true,
+		maxPreviewChars: 0,
+		path: '/tmp/debug.jsonl',
+		maxBytes: 1024,
+		rotateKeep: 0,
+	})
+	assert.deepEqual(configured.warnings, [])
+
+	const fromEnv = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_DEBUG: 'true',
+			CORE_ATTENTION_DEBUG_LEVEL: 'verbose',
+			CORE_ATTENTION_DEBUG_PATH: '  /tmp/env-debug.jsonl  ',
+			CORE_ATTENTION_DEBUG_INCLUDE_CONTENT: 'yes',
+			CORE_ATTENTION_DEBUG_MAX_BYTES: '2048',
+			CORE_ATTENTION_DEBUG_ROTATE_KEEP: '4',
+		},
+	)
+	assert.equal(fromEnv.debug.enabled, true)
+	assert.equal(fromEnv.debug.level, 'verbose')
+	assert.equal(fromEnv.debug.path, '/tmp/env-debug.jsonl')
+	assert.equal(fromEnv.debug.includeContent, true)
+	assert.equal(fromEnv.debug.maxBytes, 2048)
+	assert.equal(fromEnv.debug.rotateKeep, 4)
+	assert.deepEqual(fromEnv.debug.events, [...DEFAULT_DEBUG_EVENTS])
+	assert.deepEqual(fromEnv.warnings, [])
+
+	const explicitWins = resolveSettings(
+		{ debug: { enabled: false, level: 'summary', maxPreviewChars: 50 } },
+		{ CORE_ATTENTION_DEBUG: 'true', CORE_ATTENTION_DEBUG_LEVEL: 'verbose', CORE_ATTENTION_DEBUG_MAX_BYTES: '999' },
+	)
+	assert.equal(explicitWins.debug.enabled, false)
+	assert.equal(explicitWins.debug.level, 'summary')
+	assert.equal(explicitWins.debug.maxPreviewChars, 50)
+	assert.equal(explicitWins.debug.maxBytes, 999)
+
+	const emptyPath = parseEnv({ CORE_ATTENTION_DEBUG_PATH: '' })
+	assert.deepEqual(emptyPath.warnings, [])
+	assert.equal(emptyPath.config.debug.path, '')
+
+	const invalid = resolveSettings(
+		{ debug: { level: 'loud', events: 'window', maxPreviewChars: -1, maxBytes: 1.5, rotateKeep: -2 } },
+		{ CORE_ATTENTION_DEBUG_LEVEL: '', CORE_ATTENTION_DEBUG_MAX_BYTES: 'abc' },
+	)
+	assert.equal(invalid.debug.level, 'summary')
+	assert.deepEqual(invalid.debug.events, [...DEFAULT_DEBUG_EVENTS])
+	assert.equal(invalid.debug.maxPreviewChars, 200)
+	assert.equal(invalid.debug.maxBytes, 8388608)
+	assert.equal(invalid.debug.rotateKeep, 2)
+	assert.ok(invalid.warnings.some((w) => w.includes('debug.level')))
+	assert.ok(invalid.warnings.some((w) => w.includes('debug.events')))
+	assert.ok(invalid.warnings.some((w) => w.includes('debug.maxPreviewChars')))
+	assert.ok(invalid.warnings.some((w) => w.includes('debug.maxBytes')))
+	assert.ok(invalid.warnings.some((w) => w.includes('debug.rotateKeep')))
+	assert.ok(invalid.warnings.some((w) => w.includes('CORE_ATTENTION_DEBUG_LEVEL')))
+	assert.ok(invalid.warnings.some((w) => w.includes('CORE_ATTENTION_DEBUG_MAX_BYTES')))
+
+	// Explicit empty events array is honoured (disables every category).
+	assert.deepEqual(resolveSettings({ debug: { events: [] } }, {}).debug.events, [])
+})
+
+test('update settings default to latest + autoCheck enabled and validate channel', () => {
+	const defaults = resolveSettings({}, {})
+	assert.deepEqual(defaults.update, { channel: 'latest', autoCheck: true, registry: '' })
+
+	const configured = resolveSettings(
+		{ update: { channel: 'beta', autoCheck: false, registry: ' https://registry.npmmirror.com/ ' } },
+		{},
+	)
+	assert.deepEqual(configured.update, {
+		channel: 'beta',
+		autoCheck: false,
+		registry: 'https://registry.npmmirror.com/',
+	})
+	assert.deepEqual(configured.warnings, [])
+
+	const fromEnv = resolveSettings(
+		{},
+		{
+			CORE_ATTENTION_UPDATE_CHANNEL: 'beta',
+			CORE_ATTENTION_UPDATE_AUTO_CHECK: 'false',
+		},
+	)
+	assert.equal(fromEnv.update.channel, 'beta')
+	assert.equal(fromEnv.update.autoCheck, false)
+
+	const explicitWins = resolveSettings(
+		{ update: { channel: 'latest', autoCheck: true } },
+		{ CORE_ATTENTION_UPDATE_CHANNEL: 'beta', CORE_ATTENTION_UPDATE_AUTO_CHECK: 'false' },
+	)
+	assert.equal(explicitWins.update.channel, 'latest')
+	assert.equal(explicitWins.update.autoCheck, true)
+
+	const invalid = resolveSettings({ update: { channel: 'canary' } }, {})
+	assert.equal(invalid.update.channel, 'latest')
+	assert.ok(invalid.warnings.some((w) => w.includes('update.channel')))
+})
+
+test('ui settings default to status pill on + simple mode and validate values', () => {
+	const defaults = resolveSettings({}, {})
+	assert.deepEqual(defaults.ui, { showStatusPill: true, settingsMode: 'simple' })
+
+	const configured = resolveSettings({ ui: { showStatusPill: false, settingsMode: 'advanced' } }, {})
+	assert.deepEqual(configured.ui, { showStatusPill: false, settingsMode: 'advanced' })
+
+	const fromEnv = resolveSettings(
+		{},
+		{ CORE_ATTENTION_UI_SHOW_STATUS_PILL: 'false', CORE_ATTENTION_UI_SETTINGS_MODE: 'advanced' },
+	)
+	assert.deepEqual(fromEnv.ui, { showStatusPill: false, settingsMode: 'advanced' })
+
+	const explicitWins = resolveSettings(
+		{ ui: { showStatusPill: true, settingsMode: 'simple' } },
+		{ CORE_ATTENTION_UI_SHOW_STATUS_PILL: 'false', CORE_ATTENTION_UI_SETTINGS_MODE: 'advanced' },
+	)
+	assert.deepEqual(explicitWins.ui, { showStatusPill: true, settingsMode: 'simple' })
+
+	const invalid = resolveSettings({ ui: { settingsMode: 'expert' } }, {})
+	assert.equal(invalid.ui.settingsMode, 'simple')
+	assert.ok(invalid.warnings.some((w) => w.includes('ui.settingsMode')))
 })

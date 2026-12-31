@@ -86,6 +86,18 @@ export interface HybridEmbeddingClient {
 	embed(inputs: readonly string[], signal?: AbortSignal): Promise<Float32Array[]>
 }
 
+/** Secret-free embedding request summary emitted to an optional debug observer. */
+export interface HybridDebugEvent {
+	kind: 'embedding'
+	phase: 'batch' | 'query'
+	inputs: number
+	dimensions: number
+	latencyMs: number
+	ok: boolean
+	errorCode?: string
+	error?: string
+}
+
 export interface HybridRetrieverOptions {
 	/** Resolved embedding settings from `@core-attention/core`. */
 	embedding: HybridEmbeddingSettings
@@ -107,11 +119,37 @@ export interface HybridRetrieverOptions {
 	now?: () => number
 	/** Sanitized warning sink (never receives the API key). */
 	onWarn?: (message: string) => void
+	/** Optional secret-free debug observer for embedding batch/query events. */
+	onDebug?: (event: HybridDebugEvent) => void
 }
 
 function positiveInt(value: number | undefined, fallback: number): number {
 	return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : fallback
 }
+
+function embeddingErrorCode(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error)
+	const lower = message.toLowerCase()
+	if (lower.includes('timed out') || lower.includes('timeout') || lower.includes('aborted')) return 'timeout'
+	if (lower.includes('401') || lower.includes('403') || lower.includes('unauthorized') || lower.includes('forbidden')) {
+		return 'unauthorized'
+	}
+	if (lower.includes('404') || lower.includes('not found') || lower.includes('model')) return 'model-not-found'
+	if (
+		lower.includes('not valid json') ||
+		lower.includes('missing data') ||
+		lower.includes('count mismatch') ||
+		lower.includes('invalid or empty vector') ||
+		lower.includes('inconsistent dimensions')
+	) {
+		return 'malformed-response'
+	}
+	if (lower.includes('http ')) return 'http-error'
+	if (lower.includes('failed') || lower.includes('fetch') || lower.includes('econn')) return 'connection-failed'
+	return 'error'
+}
+
+const MAX_DEBUG_ERROR_CHARS = 160
 
 /**
  * Hybrid retriever fusing Okapi BM25 with an OpenAI-compatible embedding
@@ -132,6 +170,7 @@ export class HybridRetriever implements Retriever {
 	private readonly rrfK: number
 	private readonly now: () => number
 	private readonly onWarn: ((message: string) => void) | undefined
+	private readonly onDebug: ((event: HybridDebugEvent) => void) | undefined
 	private readonly apiKey: string
 	private consecutiveFailures = 0
 	private cooldownUntil = 0
@@ -154,6 +193,7 @@ export class HybridRetriever implements Retriever {
 				: DEFAULT_RRF_K
 		this.now = options.now ?? Date.now
 		this.onWarn = options.onWarn
+		this.onDebug = options.onDebug
 
 		const apiKey = resolveEmbeddingApiKey(
 			{ apiKey: embedding.apiKey ?? '', apiKeyEnv: embedding.apiKeyEnv ?? '' },
@@ -224,6 +264,26 @@ export class HybridRetriever implements Retriever {
 		}
 	}
 
+	private sanitizeDebugText(text: string): string {
+		let out = this.apiKey !== '' ? text.split(this.apiKey).join('[REDACTED]') : text
+		out = out.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]')
+		out = out.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED]')
+		out = out.replace(
+			/((?:api[_-]?key|authorization|token|secret|password)"?\s*[:=]\s*)("[^"]*"|'[^']*'|[^\s,;}]+)/gi,
+			(_match, prefix: string) => `${prefix}[REDACTED]`,
+		)
+		return out.length > MAX_DEBUG_ERROR_CHARS ? `${out.slice(0, MAX_DEBUG_ERROR_CHARS)}…` : out
+	}
+
+	private emitDebug(event: HybridDebugEvent): void {
+		if (typeof this.onDebug !== 'function') return
+		try {
+			this.onDebug(event)
+		} catch {
+			// Debug observers must never affect retrieval.
+		}
+	}
+
 	private recordFailure(error: unknown): void {
 		this.consecutiveFailures += 1
 		if (this.consecutiveFailures >= this.maxConsecutiveFailures) {
@@ -255,10 +315,46 @@ export class HybridRetriever implements Retriever {
 				offset += 1
 			}
 			const texts = chunk.map(([, text]) => text)
-			const vectors = await this.client.embed(texts, signal)
-			if (vectors.length !== chunk.length) {
-				throw new Error(`embedding batch size mismatch: expected ${chunk.length}, got ${vectors.length}`)
+			const startedAt = Date.now()
+			let vectors: Float32Array[]
+			try {
+				vectors = await this.client.embed(texts, signal)
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error)
+				this.emitDebug({
+					kind: 'embedding',
+					phase: 'batch',
+					inputs: texts.length,
+					dimensions: 0,
+					latencyMs: Math.max(0, Date.now() - startedAt),
+					ok: false,
+					errorCode: embeddingErrorCode(error),
+					error: this.sanitizeDebugText(reason),
+				})
+				throw error
 			}
+			if (vectors.length !== chunk.length) {
+				const message = `embedding batch size mismatch: expected ${chunk.length}, got ${vectors.length}`
+				this.emitDebug({
+					kind: 'embedding',
+					phase: 'batch',
+					inputs: texts.length,
+					dimensions: 0,
+					latencyMs: Math.max(0, Date.now() - startedAt),
+					ok: false,
+					errorCode: 'malformed-response',
+					error: this.sanitizeDebugText(message),
+				})
+				throw new Error(message)
+			}
+			this.emitDebug({
+				kind: 'embedding',
+				phase: 'batch',
+				inputs: texts.length,
+				dimensions: vectors[0]?.length ?? 0,
+				latencyMs: Math.max(0, Date.now() - startedAt),
+				ok: true,
+			})
 			for (let i = 0; i < chunk.length; i += 1) {
 				const [id, originalText] = chunk[i]
 				// Skip overwrites: only clear and store when the text is unchanged.
@@ -302,7 +398,32 @@ export class HybridRetriever implements Retriever {
 
 		try {
 			await this.flushPending(this.abortController.signal)
-			const [queryVector] = await this.client.embed([query], this.abortController.signal)
+			const queryStartedAt = Date.now()
+			let queryVector: Float32Array | undefined
+			try {
+				;[queryVector] = await this.client.embed([query], this.abortController.signal)
+			} catch (error) {
+				const reason = error instanceof Error ? error.message : String(error)
+				this.emitDebug({
+					kind: 'embedding',
+					phase: 'query',
+					inputs: 1,
+					dimensions: 0,
+					latencyMs: Math.max(0, Date.now() - queryStartedAt),
+					ok: false,
+					errorCode: embeddingErrorCode(error),
+					error: this.sanitizeDebugText(reason),
+				})
+				throw error
+			}
+			this.emitDebug({
+				kind: 'embedding',
+				phase: 'query',
+				inputs: 1,
+				dimensions: queryVector?.length ?? 0,
+				latencyMs: Math.max(0, Date.now() - queryStartedAt),
+				ok: true,
+			})
 			if (queryVector === undefined) throw new Error('embedding client returned no query vector')
 
 			const scored: RetrieverMatch[] = []
