@@ -18,7 +18,7 @@
 ### R1 全功能设置界面（类似 dsh-context）
 
 - 在 DSH Web/Desktop 的插件详情页提供独立配置页：通过 `plugins.row.config`（key `@core-attention/dsh#core-attention-compaction`）注册完整设置页面，页面带自己的标题/面包屑与保存控件，使用 DSH 现有视觉系统与 token。相比 `plugins.bundle.config` 卡片，行配置页与配置条目（`core-attention-compaction`）一一对应、直接拿到该条目的 `form`（state + mutate），更适合长期维护与多行扩展。
-- 设置项按任务分组、常用项优先、专家项折叠，所有字段有中文/英文标签与说明、边界校验、只读/加载/出错状态。
+- 设置项按功能 Tab 拆分并区分复杂度：**基础设置 / 召回增强 / 审计与调试** 三个 Tab；顶部提供 **简单模式（默认）/ 高级模式** 切换，简单模式只显示常用判断项，高级模式才显示窗口数值、收敛参数、专家参数、完整日志/路径等。所有字段有中文/英文标签与说明、边界校验、只读/加载/出错状态。切换 Tab 或模式不丢草稿。
 - 覆盖范围：基础与预设、工作窗口与预算、卸载与安全护栏、混合召回与 Embedding、审计/存储/debug、更新通道、存储与日志治理。
 - 通过 DSH 配置表单（`props.form` 优先，`configForms.get(entryId)` 兜底）读取和写入，持久化到 DSH settings 文档；保存后重新打开仍能读回。
 - 尽量热重载：保存后由 Host 重新解析配置并热更新运行中的 orchestrator；只有确实无法热更新、必须完整重载插件的字段，才在设置页明确提示用户（列出字段与原因）。
@@ -27,11 +27,11 @@
 ### R1a 预设与等级定义
 
 - 预设是 Core Attention 的**窗口预算档位**（窗口上限与各层预算），不是算法模式；另提供独立的**只观察模式**（`observeOnly`）。
-- v1 提供 4 个预算档位（均为完整 profile）：
+- v1 提供 4 个预算档位（均为完整 profile），Core Memory 按 4K/8K/16K/32K 递增，HEAVY/MID 保持克制，更多预算给逐字 Work 区：
   - `tight` 紧凑约 45K：Core 4K + HEAVY 4K + MID 4K + LIGHT 0 + Work 32K = 45,056 tokens；
   - `fusion` 标准约 90K（默认）：Core 8K + HEAVY 8K + MID 8K + LIGHT 0 + Work 64K = 90,112 tokens；
-  - `long` 长窗口约 172K：Core 8K + HEAVY 64K + MID 32K + LIGHT 0 + Work 64K = 172,032 tokens；
-  - `ultra` 超长约 245K：Core 8K + HEAVY 64K + MID 64K + LIGHT 0 + Work 104K = 245,760 tokens。
+  - `long` 长窗口约 172K：Core 16K + HEAVY 32K + MID 16K + LIGHT 0 + Work 104K = 172,032 tokens；
+  - `ultra` 超长约 245K：Core 32K + HEAVY 32K + MID 16K + LIGHT 0 + Work 160K = 245,760 tokens。
 - `observe`（只观察）作为 `observeOnly` 开关/模式展示：记录窗口与决策，但不执行压缩、卸载与召回注入；兼容旧的 `preset: observe`（映射到 `observeOnly: true`）。
 - `auto`（按模型窗口自适应）暂缓：当前没有可靠的宿主模型窗口信息，v1 不做。
 - 修复当前 DSH 配置下 `cordis.patch.yml` 显式 `window.*` / `observeOnly` 覆盖 preset 导致切换预设不生效的问题；若用户手动覆盖了窗口字段，UI 明确显示"自定义窗口"并提供"恢复预设值"。
@@ -108,16 +108,17 @@
 
 ## 已确认决策（2026-12-31）
 
-1. **预设范围**：新增强制解释与完整档位定义（见 R1a）；v1 提供 `tight` / `fusion` / `long` / `ultra` 四个预算档位 + 独立 `observeOnly` 模式；`auto` 暂缓。预设方案与 HTML 效果图待用户确认。
+1. **预设范围**：确定 `tight` / `fusion` / `long` / `ultra` 四种模式；Core Memory 按 4/8/16/32K 递增，HEAVY/MID 收敛、Work 增大（数值见 R1a）；`observeOnly` 为独立只观察开关；`auto` 暂缓。
 2. **更新检查**：默认开启每日低频自动检查；发现更新后必须由用户手动点击确认下载/更新（跳转 DSH 插件页的更新确认流程）。
 3. **设置承载**：采用行级配置页 `plugins.row.config`（key `@core-attention/dsh#core-attention-compaction`），不单独做 Bundle 卡片；长期维护性更好（独立页面、直接拿到该行 `form`、天然支持未来多行）。
 4. **配置生效**：尽量热重载（Host 监听配置更新并 reconfigure orchestrator）；只有确实无法热更新的字段才提示需要完整重载插件，并在 UI 说明字段与原因。
 5. **Debug 交互**：开关打开后展开 debug 设置面板；默认 `summary` 只记元数据；`verbose` 记录更多调查数据；正文摘要 `includeContent` 默认关闭并单独提示。
+6. **设置页复杂度**：按功能拆为「基础设置 / 召回增强 / 审计与调试」三个 Tab；提供「简单模式（默认）/ 高级模式」切换，简单模式隐藏高级字段，降低平铺压力；模式偏好存入 `ui.settingsMode`。
 
 ## 待确认问题（效果图确认时）
 
-1. 是否接受 R1a 的 4 档预设数值（tight 45K / fusion 90K / long 172K / ultra 245K）与 `auto` 暂缓？
-2. HTML 效果图（设置页行配置页 + 运行态浮窗）是否确认，或需要调整布局/密度/分组？
+1. 是否接受 R1a 的 4 档预设数值（Core 4/8/16/32K，tight 45K / fusion 90K / long 172K / ultra 245K）？
+2. 新版 HTML 效果图（Tab + 简单/高级模式 + 新预设数值，`prototype/settings.html` / `pill.html`）是否确认，或需要调整布局/分组/默认可见项？
 
 ## Notes
 

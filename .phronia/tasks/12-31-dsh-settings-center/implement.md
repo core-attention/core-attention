@@ -2,7 +2,7 @@
 
 ## 前置门禁
 
-- [ ] 用户确认 HTML 效果图（`.phronia/tasks/12-31-dsh-settings-ui/prototype/index.html`）与 4 档预设数值（tight 45K / fusion 90K / long 172K / ultra 245K；auto 暂缓）。
+- [ ] 用户确认 HTML 效果图（`.phronia/tasks/12-31-dsh-settings-ui/prototype/index.html`，设置页/浮窗）与 4 档预设数值（tight 45K / fusion 90K / long 172K / ultra 245K；auto 暂缓）。
 - [ ] 各子任务 `design.md` / `implement.md` 评审通过后再 `task.py start`（当前全部保持 `planning`）。
 
 ## 已确认设计决策
