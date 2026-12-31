@@ -1,0 +1,182 @@
+[
+  {
+    "file": "page-高级-基础-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "高级-基础",
+    "animationWaitMs": 26,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-召回增强-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "召回增强",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-测试连接-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "测试连接",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-审计与调试-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "审计与调试",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-最近记录-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "最近记录",
+    "animationWaitMs": 89,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-收起Debug-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "收起Debug",
+    "animationWaitMs": 60,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-预设-长窗口-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "预设-长窗口",
+    "animationWaitMs": 43,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-自定义窗口-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "自定义窗口",
+    "animationWaitMs": 84,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-检查更新-1440x900.png",
+    "state": null,
+    "size": "1440x900",
+    "zoom": 1,
+    "group": "检查更新",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-高级-基础-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "高级-基础",
+    "animationWaitMs": 39,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-召回增强-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "召回增强",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-测试连接-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "测试连接",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-审计与调试-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "审计与调试",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-最近记录-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "最近记录",
+    "animationWaitMs": 108,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-收起Debug-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "收起Debug",
+    "animationWaitMs": 61,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-预设-长窗口-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "预设-长窗口",
+    "animationWaitMs": 39,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-自定义窗口-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "自定义窗口",
+    "animationWaitMs": 88,
+    "issues": [],
+    "lint": []
+  },
+  {
+    "file": "page-检查更新-390x844.png",
+    "state": null,
+    "size": "390x844",
+    "zoom": 1,
+    "group": "检查更新",
+    "animationWaitMs": 0,
+    "issues": [],
+    "lint": []
+  }
+]

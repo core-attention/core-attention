@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core Attention DSH UI 效果图</title>
+    <link rel="stylesheet" href="shared.css" />
+    <style>
+      .preview-index {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 32px 24px 48px;
+      }
+
+      .preview-index h1 {
+        margin: 0 0 6px;
+        font-size: 22px;
+        line-height: 1.55;
+        font-weight: 600;
+      }
+
+      .preview-intro {
+        margin: 0 0 24px;
+        max-width: 72ch;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 13.5px;
+        line-height: 1.65;
+      }
+
+      .preview-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 20px;
+      }
+
+      .preview-card {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        min-width: 0;
+        padding: 14px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 14px;
+        background: var(--dsw-alias-bg-base);
+      }
+
+      .preview-card h2 {
+        margin: 0;
+        font-size: 15px;
+        line-height: 24px;
+        font-weight: 600;
+      }
+
+      .preview-card p {
+        margin: 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+
+      .preview-shot {
+        display: block;
+        overflow: hidden;
+        border: 0.5px solid var(--dsw-alias-border-l2);
+        border-radius: 8px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .preview-shot img {
+        display: block;
+        width: 100%;
+        height: auto;
+      }
+
+      .preview-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 2px;
+      }
+
+      .preview-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .preview-links a {
+        color: var(--ca-link-text);
+        text-decoration: none;
+      }
+
+      .preview-links a:hover {
+        text-decoration: underline;
+      }
+
+      @media (max-width: 760px) {
+        .preview-index {
+          padding: 20px 16px 32px;
+        }
+
+        .preview-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="preview-index">
+      <h1>Core Attention · DSH 插件设置与运行态浮窗效果图</h1>
+      <p class="preview-intro">
+        这是用于确认界面方案的可交互 HTML 小样，不是最终产品代码。设置页采用 DSH 行配置页（<code>plugins.row.config</code>）布局，按「基础设置 / 召回增强 / 审计与调试」三个 Tab 拆分，并支持「简单 / 高级」模式切换；运行态浮窗挂在会话输入区 dock。
+        两个页面都支持点击操作；在地址后加 <code>?theme=dark</code> 可查看深色主题。
+      </p>
+
+      <div class="preview-grid">
+        <section class="preview-card" aria-labelledby="preview-settings-title">
+          <h2 id="preview-settings-title">设置页（行配置页 · Tab + 简单/高级模式）</h2>
+          <p>4 档预设卡片（Core 4/8/16/32K）、窗口堆叠条、Embedding 模板与连接测试、Debug 开关展开面板、每日检查与手动更新入口。简单模式默认隐藏高级字段。</p>
+          <a class="preview-shot" href="settings.html" aria-label="打开设置页可交互效果图">
+            <img src="shots/settings/page-1440x900.png" alt="设置页桌面端效果图（简单模式）" />
+          </a>
+          <div class="preview-actions">
+            <a class="btn btn-primary" href="settings.html">打开设置页</a>
+            <a class="btn btn-secondary" href="settings.html?tab=recall">召回增强 Tab</a>
+            <a class="btn btn-secondary" href="settings.html?tab=audit">审计与调试 Tab</a>
+            <a class="btn btn-secondary" href="settings.html?mode=advanced">高级模式</a>
+            <a class="btn btn-secondary" href="settings.html?theme=dark">深色主题</a>
+          </div>
+          <div class="preview-links">
+            <span>状态截图：</span>
+            <a href="shots/settings-full-basic/page.png">基础设置完整页</a>
+            <a href="shots/settings-full-advanced/page.png">高级模式完整页</a>
+            <a href="shots/settings-full-recall/page.png">召回增强完整页</a>
+            <a href="shots/settings-full-audit/page.png">审计与调试完整页</a>
+            <a href="shots/settings-states/page-高级-基础-1440x900.png">高级基础设置</a>
+            <a href="shots/settings-states/page-测试连接-1440x900.png">测试连接</a>
+            <a href="shots/settings-states/page-检查更新-1440x900.png">检查更新</a>
+            <a href="shots/settings-states/page-收起Debug-1440x900.png">Debug 收起</a>
+            <a href="shots/settings-states/page-最近记录-1440x900.png">最近记录</a>
+          </div>
+        </section>
+
+        <section class="preview-card" aria-labelledby="preview-pill-title">
+          <h2 id="preview-pill-title">运行态浮窗（会话输入区 dock）</h2>
+          <p>单行胶囊显示用量 / 上限与缓存命中率；展开浮层查看分层分布、缓存、压缩统计、Core Memory 预览，并可暂停压缩或切换临时预设。</p>
+          <a class="preview-shot" href="pill.html" aria-label="打开运行态浮窗可交互效果图">
+            <img src="shots/pill/page-1440x900.png" alt="运行态浮窗桌面端效果图" />
+          </a>
+          <div class="preview-actions">
+            <a class="btn btn-primary" href="pill.html">打开运行态浮窗</a>
+            <a class="btn btn-secondary" href="pill.html?theme=dark">深色主题</a>
+            <a class="btn btn-secondary" href="pill.html?open=0">仅看胶囊</a>
+          </div>
+          <div class="preview-links">
+            <span>状态截图：</span>
+            <a href="shots/pill-states/page-暂停压缩-1440x900.png">暂停压缩</a>
+            <a href="shots/pill-closed/page-1440x900.png">胶囊收起态</a>
+            <a href="shots/dark/pill.png">深色主题</a>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

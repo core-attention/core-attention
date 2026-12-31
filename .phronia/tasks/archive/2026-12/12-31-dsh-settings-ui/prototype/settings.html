@@ -1,0 +1,1797 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core Attention 设置 · DSH 效果图</title>
+    <link rel="stylesheet" href="shared.css" />
+    <style>
+      .view-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 14px;
+        border-bottom: 0.5px solid var(--ca-divider);
+      }
+
+      .tabs {
+        display: flex;
+        gap: 2px;
+        min-width: 0;
+        overflow-x: auto;
+      }
+
+      .tab-btn {
+        position: relative;
+        flex: none;
+        margin-bottom: -0.5px;
+        padding: 10px 10px 9px;
+        border: 0;
+        border-bottom: 2px solid transparent;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 14px;
+        line-height: 22px;
+        white-space: nowrap;
+      }
+
+      .tab-btn:hover {
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .tab-btn[aria-selected='true'] {
+        border-bottom-color: var(--dsw-alias-label-primary);
+        color: var(--dsw-alias-label-primary);
+        font-weight: 500;
+      }
+
+      .mode-control {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        padding-bottom: 7px;
+      }
+
+      .mode-label {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .simple-hint {
+        margin: 8px 0 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+
+      body[data-mode='simple'] .advanced-only {
+        display: none !important;
+      }
+
+      body[data-mode='advanced'] .simple-only {
+        display: none !important;
+      }
+
+      .tab-panel > .section:first-child {
+        margin-top: 6px;
+        padding-top: 12px;
+        border-top: 0;
+      }
+
+      .group-extra {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+        padding-top: 2px;
+      }
+
+      .preset-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 10px;
+      }
+
+      .preset-card {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+        min-height: 124px;
+        padding: 12px 12px 11px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 12px;
+        background: transparent;
+        color: var(--dsw-alias-label-primary);
+        text-align: left;
+        transition: border-color 0.14s var(--ds-ease-in-out), background-color 0.14s var(--ds-ease-in-out);
+      }
+
+      .preset-card:hover {
+        border-color: var(--dsw-alias-border-l4);
+        background: var(--dsw-alias-interactive-bg-hover);
+      }
+
+      .preset-card[aria-checked='true'] {
+        border-color: var(--dsw-alias-state-business-primary);
+        background: color-mix(in srgb, var(--dsw-alias-state-business-tertiary) 55%, var(--dsw-alias-bg-base));
+      }
+
+      .preset-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .preset-name {
+        font-size: 14px;
+        line-height: 22px;
+        font-weight: 500;
+      }
+
+      .preset-code {
+        font-size: 12px;
+        line-height: 18px;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .preset-check {
+        flex: none;
+        color: var(--dsw-alias-state-business-primary);
+        opacity: 0;
+        transition: opacity 0.14s var(--ds-ease-in-out);
+      }
+
+      .preset-card[aria-checked='true'] .preset-check {
+        opacity: 1;
+      }
+
+      .preset-cap {
+        font-size: 18px;
+        line-height: 24px;
+        font-weight: 500;
+        letter-spacing: -0.01em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .preset-breakdown {
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--dsw-alias-label-secondary);
+        overflow-wrap: anywhere;
+      }
+
+      .preset-for {
+        margin-top: auto;
+        padding-top: 2px;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .subhead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        margin: 20px 0 6px;
+      }
+
+      .subhead h3 {
+        margin: 0;
+        font-size: 14px;
+        line-height: 22px;
+        font-weight: 600;
+      }
+
+      .template-row {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .template-row .label {
+        margin-right: 2px;
+        font-size: 13px;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .workspaces {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 8px;
+      }
+
+      .workspace-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        max-width: 100%;
+        padding: 2px 6px 2px 9px;
+        border-radius: 999px;
+        background: var(--ca-surface-subtle);
+        color: var(--dsw-alias-label-secondary);
+        font-family: var(--dsh-font-family-code-default);
+        font-size: 12px;
+        line-height: 20px;
+        overflow-wrap: anywhere;
+      }
+
+      .workspace-chip button {
+        flex: none;
+        border: 0;
+        padding: 0 2px;
+        background: transparent;
+        color: var(--dsw-alias-label-tertiary);
+        line-height: 1;
+      }
+
+      .workspace-chip button:hover {
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .inline-add {
+        display: flex;
+        gap: 8px;
+      }
+
+      .inline-add .input {
+        flex: 1;
+      }
+
+      .chips {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+
+      .chip {
+        min-height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 999px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+        transition: background-color 0.14s var(--ds-ease-in-out), border-color 0.14s var(--ds-ease-in-out);
+      }
+
+      .chip:hover {
+        border-color: var(--dsw-alias-border-l4);
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .chip[aria-pressed='true'] {
+        border-color: var(--dsw-alias-state-business-primary);
+        background: var(--dsw-alias-state-business-tertiary);
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .debug-panel-wrap {
+        display: grid;
+        grid-template-rows: 0fr;
+        opacity: 0;
+        transition: grid-template-rows 0.16s var(--ds-ease-in-out), opacity 0.16s var(--ds-ease-in-out);
+      }
+
+      .debug-panel-wrap.is-open {
+        grid-template-rows: 1fr;
+        opacity: 1;
+      }
+
+      .debug-panel-clip {
+        overflow: hidden;
+        min-height: 0;
+      }
+
+      .debug-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        margin-top: 10px;
+        padding: 14px 16px;
+        border-radius: 10px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .debug-panel-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+      }
+
+      .debug-panel-title {
+        font-size: 13px;
+        line-height: 20px;
+        font-weight: 600;
+      }
+
+      .debug-panel-note {
+        font-size: 12.5px;
+        line-height: 1.5;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .debug-status {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px 12px;
+        padding-top: 12px;
+        border-top: 0.5px solid var(--ca-divider);
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .debug-status-main {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        min-width: 0;
+      }
+
+      .debug-status-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--dsw-alias-state-success-primary);
+        flex: none;
+      }
+
+      .debug-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+      }
+
+      .log-tail {
+        margin: 10px 0 0;
+        padding: 10px 12px;
+        max-height: 190px;
+        overflow: auto;
+        border: 0.5px solid var(--dsw-alias-border-l2);
+        border-radius: 8px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.65;
+        white-space: pre;
+      }
+
+      .clear-confirm {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 8px;
+        margin-top: 8px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--dsw-alias-state-warn-tertiary);
+        color: var(--ca-warn-text);
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .clear-confirm .btn {
+        min-height: 26px;
+      }
+
+      .save-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-top: 18px;
+        padding: 12px 0 0;
+        background: transparent;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .save-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .save-status.is-success {
+        color: var(--ca-success-text);
+      }
+
+      .save-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+      }
+
+      .path-code {
+        font-family: var(--dsh-font-family-code-default);
+        font-size: 12px;
+        color: var(--dsw-alias-label-secondary);
+        overflow-wrap: anywhere;
+      }
+
+      .window-fields {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      @media (max-width: 760px) {
+        .preset-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .window-fields {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 680px) {
+        .view-bar {
+          flex-wrap: wrap;
+          gap: 4px 12px;
+        }
+
+        .tabs {
+          flex: 1 1 100%;
+        }
+
+        .mode-control {
+          flex: 1 1 100%;
+          justify-content: flex-end;
+          padding-bottom: 8px;
+        }
+      }
+
+      @media (max-width: 560px) {
+        .preset-grid {
+          grid-template-columns: 1fr;
+        }
+
+        .preset-card {
+          min-height: 0;
+        }
+
+        .window-fields {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .save-bar {
+          flex-wrap: wrap;
+        }
+
+        .save-actions {
+          width: 100%;
+          justify-content: flex-end;
+        }
+      }
+    </style>
+  </head>
+  <body data-mode="simple">
+    <div class="page">
+      <div class="page-topbar">
+        <button class="back-link" type="button" aria-label="返回 Core Attention 插件页">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <path d="M8.5 3 4.5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          返回 Core Attention
+        </button>
+        <span class="crumb">插件 / Core Attention / core-attention-compaction</span>
+      </div>
+
+      <div class="page-title-row">
+        <h1 class="page-title">Core Attention 上下文管理</h1>
+        <span class="code-chip">core-attention-compaction</span>
+      </div>
+      <p class="page-desc">渐进式遗忘的注意力预算管理：设置窗口预算、混合召回、卸载护栏、审计与调试。保存后尽量热更新生效，无需重启会话。</p>
+
+      <div class="status-strip" aria-label="插件运行概览">
+        <div class="status-main">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span>运行中</span>
+          <span class="status-sep">·</span>
+          <span>窗口上限 <strong id="status-cap">90K</strong></span>
+          <span class="status-sep">·</span>
+          <span>当前预设 <strong id="status-preset">fusion</strong></span>
+          <span class="status-sep">·</span>
+          <span>版本 0.1.2</span>
+        </div>
+        <span class="status-tag">配置可编辑</span>
+      </div>
+
+      <div class="view-bar">
+        <div class="tabs" role="tablist" aria-label="设置分类">
+          <button class="tab-btn" id="tab-btn-basic" type="button" role="tab" aria-selected="true" aria-controls="tab-basic">基础设置</button>
+          <button class="tab-btn" id="tab-btn-recall" type="button" role="tab" aria-selected="false" aria-controls="tab-recall" tabindex="-1">召回增强</button>
+          <button class="tab-btn" id="tab-btn-audit" type="button" role="tab" aria-selected="false" aria-controls="tab-audit" tabindex="-1">审计与调试</button>
+        </div>
+        <div class="mode-control">
+          <span class="mode-label" id="mode-label">设置模式</span>
+          <div class="segmented" role="group" aria-labelledby="mode-label" id="mode-toggle">
+            <button type="button" aria-pressed="true" data-mode="simple">简单</button>
+            <button type="button" aria-pressed="false" data-mode="advanced">高级</button>
+          </div>
+        </div>
+      </div>
+      <p class="simple-hint simple-only">简单模式隐藏了窗口数值、专家参数与日志文件路径等高级项；可在右上角切换到高级模式调整。</p>
+
+      <form id="settings-form" novalidate>
+        <!-- Tab 1: 基础设置 -->
+        <section class="tab-panel" id="tab-basic" role="tabpanel" aria-labelledby="tab-btn-basic">
+          <section class="section" aria-labelledby="sec-window-budget">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-window-budget">窗口预算</h2>
+                <p class="section-sub">预设是窗口预算档位：决定各层留多少 token 与压缩何时触发。Core 随档位 4/8/16/32K 递增，HEAVY/MID 保持克制，更多预算留给逐字 Work 区。</p>
+              </div>
+              <div class="group-extra">
+                <span class="tag tag-warn" id="custom-window-tag" hidden>自定义窗口</span>
+                <button class="link-btn" id="restore-preset" type="button" hidden>恢复预设值</button>
+              </div>
+            </div>
+
+            <div class="preset-grid" role="radiogroup" aria-label="窗口预算档位">
+              <button class="preset-card" type="button" role="radio" aria-checked="false" data-preset="tight">
+                <span class="preset-top">
+                  <span>
+                    <span class="preset-name">紧凑</span>
+                    <span class="preset-code"> tight</span>
+                  </span>
+                  <span class="preset-check" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15">
+                      <path d="m3 7.5 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </span>
+                </span>
+                <span class="preset-cap">45K</span>
+                <span class="preset-breakdown">Core 4K · H 4K · M 4K · Work 32K</span>
+                <span class="preset-for">小模型 / 短会话，压缩更早触发</span>
+              </button>
+
+              <button class="preset-card" type="button" role="radio" aria-checked="true" data-preset="fusion">
+                <span class="preset-top">
+                  <span>
+                    <span class="preset-name">标准</span>
+                    <span class="preset-code"> fusion</span>
+                  </span>
+                  <span class="preset-check" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15">
+                      <path d="m3 7.5 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </span>
+                </span>
+                <span class="preset-cap">90K</span>
+                <span class="preset-breakdown">Core 8K · H 8K · M 8K · Work 64K</span>
+                <span class="preset-for">默认 · 普通长会话</span>
+              </button>
+
+              <button class="preset-card" type="button" role="radio" aria-checked="false" data-preset="long">
+                <span class="preset-top">
+                  <span>
+                    <span class="preset-name">长窗口</span>
+                    <span class="preset-code"> long</span>
+                  </span>
+                  <span class="preset-check" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15">
+                      <path d="m3 7.5 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </span>
+                </span>
+                <span class="preset-cap">172K</span>
+                <span class="preset-breakdown">Core 16K · H 32K · M 16K · Work 104K</span>
+                <span class="preset-for">128K+ 上下文，核心约束更多</span>
+              </button>
+
+              <button class="preset-card" type="button" role="radio" aria-checked="false" data-preset="ultra">
+                <span class="preset-top">
+                  <span>
+                    <span class="preset-name">超长</span>
+                    <span class="preset-code"> ultra</span>
+                  </span>
+                  <span class="preset-check" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 15 15">
+                      <path d="m3 7.5 3 3 6-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </span>
+                </span>
+                <span class="preset-cap">245K</span>
+                <span class="preset-breakdown">Core 32K · H 32K · M 16K · Work 160K</span>
+                <span class="preset-for">1M 级上下文，更少压缩</span>
+              </button>
+            </div>
+
+            <div class="window-preview" aria-label="窗口分配预览">
+              <div class="window-preview-head">
+                <span class="window-preview-title">窗口分配预览</span>
+                <span class="window-preview-cap tabular" id="window-cap-label">总上限 90K · 90,112 tokens</span>
+              </div>
+              <div class="window-bar" id="window-bar" aria-hidden="true"></div>
+              <div class="window-legend" id="window-legend"></div>
+            </div>
+            <p class="hint mt-8 simple-only">切换到高级模式后，可手动调整 Core / HEAVY / MID / LIGHT / Work 各层 token 数值。</p>
+
+            <div class="window-fields advanced-only">
+              <div class="field">
+                <label class="field-label" for="window-coreMemory">Core Memory</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="window-coreMemory" data-window="coreMemory" type="number" min="0" step="1024" value="8192" inputmode="numeric" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="window-heavy">HEAVY</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="window-heavy" data-window="heavy" type="number" min="0" step="1024" value="8192" inputmode="numeric" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="window-mid">MID</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="window-mid" data-window="mid" type="number" min="0" step="1024" value="8192" inputmode="numeric" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="window-light">LIGHT</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="window-light" data-window="light" type="number" min="0" step="1024" value="0" inputmode="numeric" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="window-work">Work（逐字区）</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="window-work" data-window="work" type="number" min="0" step="1024" value="65536" inputmode="numeric" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="section" aria-labelledby="sec-mode">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-mode">运行模式</h2>
+                <p class="section-sub">控制自动压缩、本地折叠与只观察模式。</p>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="auto-compact">自动压缩</label>
+                  <span class="row-desc">达到窗口上限时自动触发压缩、降级与合并。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="auto-compact" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="local-fold">本地折叠</label>
+                  <span class="row-desc">对日志类内容用零 LLM 消耗的抽取式折叠，减少摘要调用成本。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="local-fold" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="observe-only">只观察模式</label>
+                  <span class="row-desc">只记录窗口与决策，不执行压缩、卸载或召回注入；适合调试与对比评估。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="observe-only" type="checkbox" role="switch" />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="row advanced-only">
+                <div class="row-text">
+                  <span class="row-label" id="scope-label">生效范围</span>
+                  <span class="row-desc">管理主会话与子代理，或只管理子代理。</span>
+                </div>
+                <div class="row-control">
+                  <div class="segmented" role="group" aria-labelledby="scope-label" data-segmented="session-scope">
+                    <button type="button" aria-pressed="true">全部会话</button>
+                    <button type="button" aria-pressed="false">仅子代理</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="field mt-12 advanced-only">
+              <label class="field-label" for="workspace-input">禁用工作区</label>
+              <div class="inline-add">
+                <input class="input" id="workspace-input" type="text" placeholder="/path/to/sensitive-workspace" />
+                <button class="btn btn-secondary btn-sm" id="add-workspace" type="button">添加</button>
+              </div>
+              <div class="workspaces" id="workspace-list" aria-label="已禁用的工作区">
+                <span class="workspace-chip">
+                  /Users/magicdian/work/sensitive-report
+                  <button type="button" aria-label="移除工作区 /Users/magicdian/work/sensitive-report">×</button>
+                </span>
+              </div>
+              <span class="field-hint">这些工作区下的会话永不触发压缩、卸载与召回注入。</span>
+            </div>
+          </section>
+
+          <section class="section advanced-only" aria-labelledby="sec-advanced-basic">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-advanced-basic">卸载、护栏与高级参数</h2>
+                <p class="section-sub">仅高级模式显示：入站工具输出卸载、安全护栏、收敛门控与本地折叠阈值。</p>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="offload-enabled">入站工具输出卸载</label>
+                  <span class="row-desc">超长工具结果在进入上下文前替换为预览，保留 seq 可通过 read_history 精确取回。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="offload-enabled" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div class="field-grid cols-3">
+              <div class="field">
+                <label class="field-label" for="offload-thresholdTokens">触发阈值</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="offload-thresholdTokens" type="number" min="1" step="1000" value="12000" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="offload-errorThresholdTokens">错误输出阈值</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="offload-errorThresholdTokens" type="number" min="1" step="1000" value="8000" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="offload-hardCharLimit">硬字符上限</label>
+                <input class="input tabular" id="offload-hardCharLimit" type="number" min="1" step="1000" value="200000" />
+              </div>
+            </div>
+
+            <div class="subhead">
+              <h3>安全护栏与收敛门控</h3>
+            </div>
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="protect-reasoning">保护推理前缀</label>
+                  <span class="row-desc">永不压缩带签名或加密的 reasoning/thinking 块。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="protect-reasoning" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="allow-heavy-merge">允许 HEAVY 自合并</label>
+                  <span class="row-desc">默认关闭；开启后允许两个相邻 HEAVY 摘要继续合并为更早的 HEAVY。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="allow-heavy-merge" type="checkbox" role="switch" />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+            <div class="field-grid cols-3">
+              <div class="field">
+                <label class="field-label" for="triggerRatio">触发比例 triggerRatio</label>
+                <input class="input tabular" id="triggerRatio" type="number" min="0.1" step="0.05" value="1" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="growthFloorTokens">增长阈值 growthFloorTokens</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="growthFloorTokens" type="number" min="0" step="1024" value="8192" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="minStepsBetweenTransitions">最小间隔 step</label>
+                <input class="input tabular" id="minStepsBetweenTransitions" type="number" min="0" step="1" value="2" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="maxTransitionsPerCall">单次最多迁移</label>
+                <input class="input tabular" id="maxTransitionsPerCall" type="number" min="0" step="1" value="4" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="maxTransitionsPerTurn">单轮最多迁移</label>
+                <input class="input tabular" id="maxTransitionsPerTurn" type="number" min="0" step="1" value="6" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="minShrinkRatio">最小收缩比例</label>
+                <input class="input tabular" id="minShrinkRatio" type="number" min="0" max="1" step="0.05" value="0.1" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="minViableShadowTokens">最小可降级 token</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="minViableShadowTokens" type="number" min="0" step="100" value="700" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="mergeFloorTokens">合并下限 token</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="mergeFloorTokens" type="number" min="0" step="1000" value="12000" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="lightLogFraction">LIGHT 日志占比</label>
+                <input class="input tabular" id="lightLogFraction" type="number" min="0" max="1" step="0.05" value="0.5" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="lightLocalCapTokens">本地折叠上限</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="lightLocalCapTokens" type="number" min="0" step="1024" value="8192" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="localShrinkRatio">本地折叠收缩比</label>
+                <input class="input tabular" id="localShrinkRatio" type="number" min="0" max="1" step="0.05" value="0.85" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="guards-minPrefixTokens">前缀保护</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="guards-minPrefixTokens" type="number" min="0" step="1024" value="0" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="guards-retainTailTokens">尾部保留</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="guards-retainTailTokens" type="number" min="0" step="1024" value="8192" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="guards-stopLineTokens">停止线</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="guards-stopLineTokens" type="number" min="0" step="1024" value="131072" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <details class="folded-section">
+            <summary>
+              <svg class="chevron" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+                <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <h2 class="section-title">更新通道</h2>
+              <span class="summary-note">当前 0.1.2 · latest · 每日检查已开启</span>
+            </summary>
+            <div class="section-body">
+              <div class="rows">
+                <div class="row">
+                  <div class="row-text">
+                    <span class="row-label">当前版本</span>
+                    <span class="row-desc">已安装的 @core-attention/dsh 版本。</span>
+                  </div>
+                  <div class="row-control">
+                    <span class="tag">0.1.2</span>
+                  </div>
+                </div>
+                <div class="row">
+                  <div class="row-text">
+                    <span class="row-label" id="channel-label">更新通道</span>
+                    <span class="row-desc">稳定版跟随 latest，预览版跟随 beta；只影响版本检查，不会自动安装。</span>
+                  </div>
+                  <div class="row-control">
+                    <div class="segmented" role="group" aria-labelledby="channel-label" data-segmented="update-channel">
+                      <button type="button" aria-pressed="true">latest 稳定版</button>
+                      <button type="button" aria-pressed="false">beta 预览版</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="row">
+                  <div class="row-text">
+                    <label class="row-label" for="update-autoCheck">每日低频检查</label>
+                    <span class="row-desc">每天后台检查一次（随机延迟、结果缓存 24h）；发现新版本仅提示，下载和更新由你手动确认。</span>
+                  </div>
+                  <div class="row-control">
+                    <label class="switch">
+                      <input id="update-autoCheck" type="checkbox" role="switch" checked />
+                      <span class="track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div class="field-grid advanced-only">
+                <div class="field span-2">
+                  <label class="field-label" for="update-registry">自定义 npm Registry（可选）</label>
+                  <input class="input" id="update-registry" type="url" value="" placeholder="留空使用 https://registry.npmjs.org" />
+                  <span class="field-hint">内网或镜像源可填写镜像地址；留空使用官方源。</span>
+                </div>
+              </div>
+
+              <div class="row mt-12">
+                <div class="row-text">
+                  <span class="row-label">版本检查</span>
+                  <span class="row-desc">查询所选通道的 dist-tag 并与当前版本比较；离线或超时不会阻塞页面。</span>
+                </div>
+                <div class="row-control">
+                  <button class="btn btn-secondary btn-sm" id="check-update" type="button">检查更新</button>
+                </div>
+              </div>
+              <div class="inline-result mt-8" id="update-result" role="status" aria-live="polite">
+                上次后台检查：今天 09:12。
+              </div>
+              <div class="inline-result mt-8" id="update-action-note" role="status" aria-live="polite" hidden></div>
+            </div>
+          </details>
+        </section>
+
+        <!-- Tab 2: 召回增强 -->
+        <section class="tab-panel" id="tab-recall" role="tabpanel" aria-labelledby="tab-btn-recall" hidden>
+          <section class="section" aria-labelledby="sec-recall">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-recall">历史召回</h2>
+                <p class="section-sub">默认纯 BM25；开启 Embedding 后以 RRF 融合向量召回，服务不可用时自动无损降级。</p>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="recall-enabled">历史召回</label>
+                  <span class="row-desc">注册 search_history / read_history / update_core_memory / window_status 工具并自动注入召回块。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="recall-enabled" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-grid cols-3 advanced-only">
+              <div class="field">
+                <label class="field-label" for="recall-topK">检索条数 topK</label>
+                <input class="input tabular" id="recall-topK" type="number" min="1" step="1" value="8" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="recall-injectTopK">自动注入条数</label>
+                <input class="input tabular" id="recall-injectTopK" type="number" min="1" step="1" value="3" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="recall-maxBlockTokens">注入块上限</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="recall-maxBlockTokens" type="number" min="1" step="256" value="1024" />
+                  <span class="input-suffix">tok</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section class="section" aria-labelledby="sec-embedding">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-embedding">Embedding 混合语义召回</h2>
+                <p class="section-sub">调用任意 OpenAI 兼容 /v1/embeddings 接口；失败或超时自动降级回 BM25。</p>
+              </div>
+              <div class="template-row" aria-label="Embedding 快捷模板">
+                <span class="label">快速模板</span>
+                <button class="chip" type="button" data-template="omlx">oMLX</button>
+                <button class="chip" type="button" data-template="ollama">Ollama</button>
+                <button class="chip" type="button" data-template="openai">OpenAI 兼容</button>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="embedding-enabled">启用 Embedding</label>
+                  <span class="row-desc">本地 keyless 服务（oMLX / Ollama / llama.cpp）或云端 OpenAI 兼容 API 均可。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="embedding-enabled" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-grid">
+              <div class="field span-2">
+                <label class="field-label" for="emb-baseURL">Base URL</label>
+                <input class="input" id="emb-baseURL" type="url" value="http://127.0.0.1:11434/v1" placeholder="http://127.0.0.1:11434/v1" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="emb-model">模型名</label>
+                <input class="input" id="emb-model" type="text" value="bge-m3" placeholder="bge-m3" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="emb-apiKeyEnv">密钥环境变量 apiKeyEnv</label>
+                <input class="input" id="emb-apiKeyEnv" type="text" value="CORE_ATTENTION_EMBEDDING_API_KEY" />
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="emb-apiKey">内联密钥 apiKey</label>
+                <input class="input" id="emb-apiKey" type="password" value="" placeholder="推荐留空，使用环境变量" autocomplete="off" />
+              </div>
+            </div>
+
+            <div class="field-grid cols-3 advanced-only">
+              <div class="field">
+                <label class="field-label" for="emb-dimensions">维度 dimensions</label>
+                <input class="input tabular" id="emb-dimensions" type="number" min="0" step="1" value="1024" />
+                <span class="field-hint">0 表示使用模型默认维度</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="emb-timeoutMs">超时 timeoutMs</label>
+                <div class="input-wrap">
+                  <input class="input tabular" id="emb-timeoutMs" type="number" min="100" step="500" value="5000" />
+                  <span class="input-suffix">ms</span>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="emb-vectorWeight">向量权重 vectorWeight</label>
+                <input class="input tabular" id="emb-vectorWeight" type="number" min="0" max="1" step="0.05" value="0.6" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="emb-rrfK">RRF 常数 rrfK</label>
+                <input class="input tabular" id="emb-rrfK" type="number" min="1" step="1" value="60" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="recall-salienceWeight">显著度权重 salienceWeight</label>
+                <input class="input tabular" id="recall-salienceWeight" type="number" min="0" step="0.1" placeholder="留空使用默认" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="recall-halfLifeSeqs">半衰期 halfLifeSeqs</label>
+                <input class="input tabular" id="recall-halfLifeSeqs" type="number" min="1" step="1" placeholder="留空使用默认" />
+              </div>
+            </div>
+            <p class="field-hint mt-8">优先使用 <code>apiKeyEnv</code> 注入密钥；内联 <code>apiKey</code> 只写不回显，日志与接口响应绝不返回密钥。</p>
+
+            <div class="row mt-12">
+              <div class="row-text">
+                <span class="row-label">连接测试</span>
+                <span class="row-desc">使用当前表单草稿值发起一次轻量的 /v1/embeddings 探活，不需要先保存。</span>
+              </div>
+              <div class="row-control">
+                <button class="btn btn-secondary btn-sm" id="test-embedding" type="button">测试连接</button>
+              </div>
+            </div>
+            <div class="inline-result mt-8" id="embedding-result" role="status" aria-live="polite">
+              尚未测试。将请求 <code>/v1/embeddings</code> 并回显延迟与维度。
+            </div>
+          </section>
+        </section>
+
+        <!-- Tab 3: 审计与调试 -->
+        <section class="tab-panel" id="tab-audit" role="tabpanel" aria-labelledby="tab-btn-audit" hidden>
+          <section class="section" aria-labelledby="sec-ledger">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-ledger">审计账本</h2>
+                <p class="section-sub">记录窗口、决策与迁移事件；路径留空时只在内存中保留。高级模式可配置文件路径与轮转。</p>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="ledger-enabled">审计账本</label>
+                  <span class="row-desc">常规审计与 debug 日志分开存放，互不覆盖。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="ledger-enabled" type="checkbox" role="switch" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-grid advanced-only">
+              <div class="field span-2">
+                <label class="field-label" for="ledger-path">账本路径</label>
+                <input class="input mono" id="ledger-path" type="text" value="/Users/magicdian/.dsh/storages/core-attention/ledger.jsonl" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ledger-maxBytes">账本轮转阈值</label>
+                <input class="input tabular" id="ledger-maxBytes" type="number" min="0" step="1048576" value="0" />
+                <span class="field-hint">0 表示回退使用存储轮转阈值</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="storage-maxBytes">存储最大字节</label>
+                <input class="input tabular" id="storage-maxBytes" type="number" min="0" step="1048576" value="16777216" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="ledger-rotateKeep">账本保留份数</label>
+                <input class="input tabular" id="ledger-rotateKeep" type="number" min="0" step="1" value="0" />
+                <span class="field-hint">0 表示回退使用存储保留份数（3）</span>
+              </div>
+              <div class="field">
+                <label class="field-label" for="storage-rotateKeep">存储保留份数</label>
+                <input class="input tabular" id="storage-rotateKeep" type="number" min="0" step="1" value="3" />
+              </div>
+            </div>
+          </section>
+
+          <section class="section" aria-labelledby="sec-debug">
+            <div class="section-head">
+              <div>
+                <h2 class="section-title" id="sec-debug">Debug 日志</h2>
+                <p class="section-sub">开启后输出更详细的 JSONL 调试记录，方便问题调查；关闭时零文件写入。默认只记元数据。</p>
+              </div>
+            </div>
+
+            <div class="rows">
+              <div class="row">
+                <div class="row-text">
+                  <label class="row-label" for="debug-toggle">Debug 日志</label>
+                  <span class="row-desc">打开后立即展开 Debug 设置面板；关闭后折叠详细项。</span>
+                </div>
+                <div class="row-control">
+                  <label class="switch">
+                    <input id="debug-toggle" type="checkbox" role="switch" aria-controls="debug-panel" aria-expanded="true" checked />
+                    <span class="track"></span>
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="debug-panel-wrap is-open" id="debug-panel-wrap">
+              <div class="debug-panel-clip">
+                <div class="debug-panel" id="debug-panel">
+                  <div class="debug-panel-head">
+                    <span class="debug-panel-title">Debug 设置</span>
+                    <span class="debug-panel-note">默认只记元数据；需要排查细节时再切到详细模式。</span>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" id="debug-level-label">记录级别</label>
+                    <div class="segmented" role="group" aria-labelledby="debug-level-label" data-segmented="debug-level">
+                      <button type="button" aria-pressed="true">摘要（默认）</button>
+                      <button type="button" aria-pressed="false">详细</button>
+                    </div>
+                    <span class="field-hint">摘要：窗口、决策、迁移、卸载、召回结果、错误等元数据。详细：额外记录候选 span、护栏判定、命中明细与耗时。</span>
+                  </div>
+
+                  <div class="field advanced-only">
+                    <span class="field-label" id="debug-events-label">记录事件</span>
+                    <div class="chips" role="group" aria-labelledby="debug-events-label">
+                      <button class="chip" type="button" aria-pressed="true">窗口</button>
+                      <button class="chip" type="button" aria-pressed="true">决策</button>
+                      <button class="chip" type="button" aria-pressed="true">迁移</button>
+                      <button class="chip" type="button" aria-pressed="true">卸载</button>
+                      <button class="chip" type="button" aria-pressed="true">召回</button>
+                      <button class="chip" type="button" aria-pressed="true">Embedding</button>
+                      <button class="chip" type="button" aria-pressed="true">工具</button>
+                      <button class="chip" type="button" aria-pressed="true">错误</button>
+                      <button class="chip" type="button" aria-pressed="true">配置</button>
+                    </div>
+                  </div>
+
+                  <div class="advanced-only">
+                    <div class="row" style="padding-top: 0">
+                      <div class="row-text">
+                        <label class="row-label" for="debug-include-content">记录内容摘要（includeContent）</label>
+                        <span class="row-desc">默认关闭，只记长度/分类/标识等元数据。</span>
+                      </div>
+                      <div class="row-control">
+                        <label class="switch">
+                          <input id="debug-include-content" type="checkbox" role="switch" />
+                          <span class="track"></span>
+                        </label>
+                      </div>
+                    </div>
+                    <div class="privacy-hint mt-8" role="note">
+                      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                        <path d="M7 1.5 12 3.6v3.5c0 2.7-2 4.6-5 5.4-3-.8-5-2.7-5-5.4V3.6L7 1.5Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" />
+                        <path d="M7 4.4v2.7M7 9.3v.2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                      </svg>
+                      <span>开启后会记录截断后的会话文本片段（最多 <span id="preview-chars-note">200</span> 字符），仅用于本地问题调查；密钥、Authorization 与常见 Token 模式始终脱敏。</span>
+                    </div>
+                  </div>
+
+                  <div class="field advanced-only">
+                    <label class="field-label" for="debug-path">输出路径</label>
+                    <input class="input mono" id="debug-path" type="text" value="" placeholder="留空使用 DSH 默认路径" />
+                    <span class="field-hint">默认解析路径：<code class="path-code">/Users/magicdian/.dsh/storages/core-attention/debug.jsonl</code></span>
+                  </div>
+                  <div class="field-grid cols-3 advanced-only">
+                    <div class="field">
+                      <label class="field-label" for="debug-maxPreviewChars">摘要最大字符</label>
+                      <input class="input tabular" id="debug-maxPreviewChars" type="number" min="0" max="2000" step="50" value="200" />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="debug-maxBytes">轮转阈值</label>
+                      <input class="input tabular" id="debug-maxBytes" type="number" min="0" step="1048576" value="8388608" />
+                    </div>
+                    <div class="field">
+                      <label class="field-label" for="debug-rotateKeep">保留份数</label>
+                      <input class="input tabular" id="debug-rotateKeep" type="number" min="0" step="1" value="2" />
+                    </div>
+                  </div>
+
+                  <p class="hint simple-only">在高级模式中可配置记录事件类别、内容摘要、输出路径与轮转。</p>
+
+                  <div class="debug-status">
+                    <div class="debug-status-main">
+                      <span class="debug-status-dot" aria-hidden="true"></span>
+                      <span id="debug-status-text">2.4 MB · 1,204 条 · 最近写入 12:04:31</span>
+                    </div>
+                    <div class="debug-actions">
+                      <button class="btn btn-ghost btn-sm" id="copy-debug-path" type="button">复制路径</button>
+                      <button class="btn btn-ghost btn-sm" id="toggle-debug-tail" type="button" aria-expanded="false" aria-controls="debug-tail">最近记录</button>
+                      <button class="btn btn-ghost btn-sm btn-danger" id="clear-debug" type="button">清空</button>
+                    </div>
+                  </div>
+
+                  <div id="clear-confirm" class="clear-confirm" hidden>
+                    <span>清空当前调试日志？历史文件保留轮转规则不变。</span>
+                    <button class="btn btn-secondary btn-sm" id="clear-cancel" type="button">取消</button>
+                    <button class="btn btn-danger btn-sm" id="clear-confirm-btn" type="button">清空日志</button>
+                  </div>
+
+                  <pre class="log-tail" id="debug-tail" hidden aria-label="最近调试记录预览">{"v":1,"ts":1767153831000,"kind":"window","sessionId":"sess_2f91","total":54120,"cap":90112,"overBudget":false,"tiers":{"HEAVY":8192,"MID":8192,"work":33736,"system":4000}}
+{"v":1,"ts":1767153831200,"kind":"decision","sessionId":"sess_2f91","action":"decline","reason":"no-growth","accountedTokens":54120,"cap":90112}
+{"v":1,"ts":1767153834000,"kind":"recall","sessionId":"sess_2f91","retriever":"hybrid(bge-m3)","topK":8,"hits":3,"injected":2,"latencyMs":41}
+{"v":1,"ts":1767153838000,"kind":"embedding","sessionId":"sess_2f91","model":"bge-m3","inputs":4,"dimensions":1024,"latencyMs":128,"ok":true}</pre>
+                </div>
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <div class="save-bar">
+          <div class="save-status" id="save-status" role="status" aria-live="polite">
+            <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+              <path d="m3 7.4 2.5 2.5L11 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            <span>所有更改已保存并即时生效</span>
+          </div>
+          <div class="save-actions">
+            <button class="btn btn-ghost" id="reset-btn" type="button" disabled>还原</button>
+            <button class="btn btn-primary" id="save-btn" type="button" disabled>保存更改</button>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <script>
+      (() => {
+        const $ = (sel, root = document) => root.querySelector(sel);
+        const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+        const params = new URLSearchParams(location.search);
+        if (params.get('theme') === 'dark') document.body.setAttribute('data-ds-dark-theme', '');
+        if (params.get('expand') === 'all') {
+          document.querySelectorAll('details').forEach((details) => {
+            details.open = true;
+          });
+        }
+
+        const PRESETS = {
+          tight: { coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 },
+          fusion: { coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 },
+          long: { coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 },
+          ultra: { coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 },
+        };
+        const WINDOW_KEYS = ['coreMemory', 'heavy', 'mid', 'light', 'work'];
+        const WINDOW_LABELS = {
+          coreMemory: 'Core Memory',
+          heavy: 'HEAVY',
+          mid: 'MID',
+          light: 'LIGHT',
+          work: 'Work',
+        };
+        const WINDOW_CLASS = {
+          coreMemory: 'core',
+          heavy: 'heavy',
+          mid: 'mid',
+          light: 'light',
+          work: 'work',
+        };
+
+        const form = $('#settings-form');
+        const saveBtn = $('#save-btn');
+        const resetBtn = $('#reset-btn');
+        const saveStatus = $('#save-status');
+        const statusCap = $('#status-cap');
+        const statusPreset = $('#status-preset');
+        const customTag = $('#custom-window-tag');
+        const restorePresetBtn = $('#restore-preset');
+
+        let selectedPreset = 'fusion';
+        let dirty = false;
+
+        /* tabs */
+        const tabButtons = $$('.tab-btn');
+        const tabPanels = $$('.tab-panel');
+        function selectTab(name, focus = false) {
+          for (const btn of tabButtons) {
+            const on = btn.id === `tab-btn-${name}`;
+            btn.setAttribute('aria-selected', String(on));
+            btn.tabIndex = on ? 0 : -1;
+            if (on && focus) btn.focus();
+          }
+          for (const panel of tabPanels) {
+            panel.hidden = panel.id !== `tab-${name}`;
+          }
+        }
+        tabButtons.forEach((btn, index) => {
+          btn.addEventListener('click', () => selectTab(btn.id.replace('tab-btn-', '')));
+          btn.addEventListener('keydown', (event) => {
+            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+            event.preventDefault();
+            const dir = event.key === 'ArrowRight' ? 1 : -1;
+            const next = tabButtons[(index + dir + tabButtons.length) % tabButtons.length];
+            selectTab(next.id.replace('tab-btn-', ''), true);
+          });
+        });
+        const initialTab = params.get('tab');
+        if (initialTab === 'recall' || initialTab === 'audit' || initialTab === 'basic') selectTab(initialTab);
+
+        /* simple / advanced mode */
+        const modeButtons = $$('#mode-toggle button');
+        function setMode(mode) {
+          const next = mode === 'advanced' ? 'advanced' : 'simple';
+          document.body.setAttribute('data-mode', next);
+          for (const btn of modeButtons) {
+            btn.setAttribute('aria-pressed', String(btn.dataset.mode === next));
+          }
+        }
+        modeButtons.forEach((btn) => {
+          btn.addEventListener('click', () => setMode(btn.dataset.mode));
+        });
+        setMode(params.get('mode') === 'advanced' ? 'advanced' : 'simple');
+
+        const formatK = (tokens) => (tokens >= 1000 ? `${Math.floor(tokens / 1000)}K` : String(tokens));
+        const formatInt = (n) => new Intl.NumberFormat('en-US').format(n);
+
+        function windowInput(key) {
+          return $(`[data-window="${key}"]`);
+        }
+
+        function readWindow() {
+          const out = {};
+          for (const key of WINDOW_KEYS) {
+            const el = windowInput(key);
+            const value = Number(el.value);
+            out[key] = Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
+          }
+          return out;
+        }
+
+        function sameWindow(a, b) {
+          return WINDOW_KEYS.every((key) => Number(a[key]) === Number(b[key]));
+        }
+
+        function renderWindow() {
+          const win = readWindow();
+          const total = WINDOW_KEYS.reduce((sum, key) => sum + win[key], 0);
+          const bar = $('#window-bar');
+          bar.innerHTML = '';
+          for (const key of WINDOW_KEYS) {
+            if (win[key] <= 0 || total <= 0) continue;
+            const seg = document.createElement('span');
+            seg.className = `window-seg ${WINDOW_CLASS[key]}`;
+            seg.style.width = `${(win[key] / total) * 100}%`;
+            seg.title = `${WINDOW_LABELS[key]} ${formatInt(win[key])} tokens`;
+            bar.appendChild(seg);
+          }
+          const legend = $('#window-legend');
+          legend.innerHTML = '';
+          for (const key of WINDOW_KEYS) {
+            if (win[key] <= 0) continue;
+            const item = document.createElement('span');
+            item.className = 'legend-item';
+            const dot = document.createElement('span');
+            dot.className = `legend-dot ${WINDOW_CLASS[key]}`;
+            const label = document.createElement('span');
+            label.textContent = `${WINDOW_LABELS[key]} ${formatK(win[key])}`;
+            item.append(dot, label);
+            legend.appendChild(item);
+          }
+          $('#window-cap-label').textContent = `总上限 ${formatK(total)} · ${formatInt(total)} tokens`;
+          statusCap.textContent = formatK(total);
+        }
+
+        function syncPresetFromWindow() {
+          const win = readWindow();
+          const match = Object.keys(PRESETS).find((name) => sameWindow(win, PRESETS[name]));
+          const isCustom = !match;
+          $$('.preset-card').forEach((card) => {
+            const on = !isCustom && card.dataset.preset === match;
+            card.setAttribute('aria-checked', String(on));
+          });
+          if (match) selectedPreset = match;
+          customTag.hidden = !isCustom;
+          restorePresetBtn.hidden = !isCustom;
+          statusPreset.textContent = isCustom ? '自定义' : match;
+          renderWindow();
+        }
+
+        function applyPreset(name) {
+          const preset = PRESETS[name];
+          if (!preset) return;
+          selectedPreset = name;
+          for (const key of WINDOW_KEYS) windowInput(key).value = preset[key];
+          syncPresetFromWindow();
+          markDirty();
+        }
+
+        $$('.preset-card').forEach((card) => {
+          card.addEventListener('click', () => applyPreset(card.dataset.preset));
+        });
+
+        restorePresetBtn.addEventListener('click', () => {
+          applyPreset(selectedPreset || 'fusion');
+        });
+
+        for (const key of WINDOW_KEYS) {
+          windowInput(key).addEventListener('input', () => {
+            syncPresetFromWindow();
+            markDirty();
+          });
+        }
+
+        /* segmented controls */
+        $$('[data-segmented]').forEach((group) => {
+          group.addEventListener('click', (event) => {
+            const button = event.target.closest('button');
+            if (!button || !group.contains(button)) return;
+            $$('button', group).forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+            markDirty();
+          });
+        });
+
+        /* debug event chips */
+        $$('.chips .chip').forEach((chip) => {
+          chip.addEventListener('click', () => {
+            chip.setAttribute('aria-pressed', String(chip.getAttribute('aria-pressed') !== 'true'));
+            markDirty();
+          });
+        });
+
+        /* workspaces */
+        const workspaceInput = $('#workspace-input');
+        const workspaceList = $('#workspace-list');
+        function bindWorkspaceRemove(button) {
+          button.addEventListener('click', () => {
+            button.closest('.workspace-chip')?.remove();
+            markDirty();
+          });
+        }
+        $$('.workspace-chip button', workspaceList).forEach(bindWorkspaceRemove);
+        function addWorkspace() {
+          const value = workspaceInput.value.trim();
+          if (!value) return;
+          const chip = document.createElement('span');
+          chip.className = 'workspace-chip';
+          chip.append(document.createTextNode(value));
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.setAttribute('aria-label', `移除工作区 ${value}`);
+          remove.textContent = '×';
+          bindWorkspaceRemove(remove);
+          chip.appendChild(remove);
+          workspaceList.appendChild(chip);
+          workspaceInput.value = '';
+          markDirty();
+        }
+        $('#add-workspace').addEventListener('click', addWorkspace);
+        workspaceInput.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            addWorkspace();
+          }
+        });
+
+        /* embedding templates + test */
+        const TEMPLATES = {
+          omlx: {
+            baseURL: 'http://127.0.0.1:8000/v1',
+            model: 'Qwen3-Embedding-0.6B-MLX-4bit-DWQ',
+            apiKeyEnv: '',
+            dimensions: 1024,
+            label: 'oMLX',
+          },
+          ollama: {
+            baseURL: 'http://127.0.0.1:11434/v1',
+            model: 'bge-m3',
+            apiKeyEnv: '',
+            dimensions: 1024,
+            label: 'Ollama',
+          },
+          openai: {
+            baseURL: 'https://api.openai.com/v1',
+            model: 'text-embedding-3-small',
+            apiKeyEnv: 'OPENAI_API_KEY',
+            dimensions: 1024,
+            label: 'OpenAI 兼容',
+          },
+        };
+        const embeddingResult = $('#embedding-result');
+        $$('[data-template]').forEach((button) => {
+          button.addEventListener('click', () => {
+            const tpl = TEMPLATES[button.dataset.template];
+            if (!tpl) return;
+            $('#emb-baseURL').value = tpl.baseURL;
+            $('#emb-model').value = tpl.model;
+            $('#emb-apiKeyEnv').value = tpl.apiKeyEnv;
+            $('#emb-dimensions').value = tpl.dimensions;
+            embeddingResult.className = 'inline-result mt-8';
+            embeddingResult.textContent = `已填入 ${tpl.label} 模板，点击“测试连接”验证，保存后生效。`;
+            markDirty();
+          });
+        });
+
+        const testBtn = $('#test-embedding');
+        testBtn.addEventListener('click', () => {
+          const baseURL = $('#emb-baseURL').value.trim();
+          const model = $('#emb-model').value.trim();
+          if (!/^https?:\/\//.test(baseURL)) {
+            embeddingResult.className = 'inline-result mt-8 is-error';
+            embeddingResult.textContent = '请输入以 http:// 或 https:// 开头的 Base URL。';
+            $('#emb-baseURL').focus();
+            return;
+          }
+          if (!model) {
+            embeddingResult.className = 'inline-result mt-8 is-error';
+            embeddingResult.textContent = '请填写模型名后再测试连接。';
+            $('#emb-model').focus();
+            return;
+          }
+          const original = testBtn.textContent;
+          testBtn.disabled = true;
+          testBtn.textContent = '测试中…';
+          embeddingResult.className = 'inline-result mt-8';
+          embeddingResult.textContent = `正在请求 ${baseURL.replace(/\/$/, '')}/embeddings …`;
+          setTimeout(() => {
+            testBtn.disabled = false;
+            testBtn.textContent = original;
+            embeddingResult.className = 'inline-result mt-8 is-success';
+            embeddingResult.textContent = `连接成功：128 ms · 维度 1024 · ${model}`;
+          }, 650);
+        });
+
+        /* debug panel */
+        const debugToggle = $('#debug-toggle');
+        const debugPanelWrap = $('#debug-panel-wrap');
+        const debugPanel = $('#debug-panel');
+        function syncDebugPanel() {
+          const open = debugToggle.checked;
+          debugPanelWrap.classList.toggle('is-open', open);
+          debugToggle.setAttribute('aria-expanded', String(open));
+          debugPanel.inert = !open;
+          debugPanel.setAttribute('aria-hidden', String(!open));
+        }
+        debugToggle.addEventListener('change', () => {
+          syncDebugPanel();
+          markDirty();
+        });
+        syncDebugPanel();
+
+        const previewCharsInput = $('#debug-maxPreviewChars');
+        previewCharsInput.addEventListener('input', () => {
+          $('#preview-chars-note').textContent = previewCharsInput.value || '0';
+        });
+
+        const copyDebugPathBtn = $('#copy-debug-path');
+        const RESOLVED_DEBUG_PATH = '/Users/magicdian/.dsh/storages/core-attention/debug.jsonl';
+        copyDebugPathBtn.addEventListener('click', async () => {
+          try {
+            await navigator.clipboard.writeText(RESOLVED_DEBUG_PATH);
+          } catch {}
+          const original = copyDebugPathBtn.textContent;
+          copyDebugPathBtn.textContent = '已复制';
+          setTimeout(() => {
+            copyDebugPathBtn.textContent = original;
+          }, 1400);
+        });
+
+        const tailBtn = $('#toggle-debug-tail');
+        const debugTail = $('#debug-tail');
+        tailBtn.addEventListener('click', () => {
+          const open = debugTail.hidden;
+          debugTail.hidden = !open;
+          tailBtn.setAttribute('aria-expanded', String(open));
+          tailBtn.textContent = open ? '收起记录' : '最近记录';
+        });
+
+        const clearBtn = $('#clear-debug');
+        const clearConfirm = $('#clear-confirm');
+        clearBtn.addEventListener('click', () => {
+          clearConfirm.hidden = false;
+        });
+        $('#clear-cancel').addEventListener('click', () => {
+          clearConfirm.hidden = true;
+        });
+        $('#clear-confirm-btn').addEventListener('click', () => {
+          clearConfirm.hidden = true;
+          debugTail.hidden = true;
+          tailBtn.setAttribute('aria-expanded', 'false');
+          tailBtn.textContent = '最近记录';
+          $('#debug-status-text').textContent = '0 B · 0 条 · 等待新的调试事件';
+          markDirty();
+        });
+
+        /* update check */
+        const updateCheckBtn = $('#check-update');
+        const updateResult = $('#update-result');
+        const updateActionNote = $('#update-action-note');
+        updateCheckBtn.addEventListener('click', () => {
+          const channel = $$('[data-segmented="update-channel"] button').find((b) => b.getAttribute('aria-pressed') === 'true')?.textContent.includes('beta') ? 'beta' : 'latest';
+          const original = updateCheckBtn.textContent;
+          updateCheckBtn.disabled = true;
+          updateCheckBtn.textContent = '检查中…';
+          updateResult.className = 'inline-result mt-8';
+          updateResult.textContent = `正在查询 ${channel} 通道的最新版本…`;
+          updateActionNote.hidden = true;
+          setTimeout(() => {
+            updateCheckBtn.disabled = false;
+            updateCheckBtn.textContent = original;
+            const latest = channel === 'beta' ? '0.2.0-beta.1' : '0.2.0';
+            updateResult.className = 'inline-result mt-8';
+            updateResult.innerHTML = '';
+            const text = document.createElement('span');
+            text.append('发现新版本 ');
+            const strong = document.createElement('strong');
+            strong.textContent = latest;
+            text.append(strong, `（当前 0.1.2 · ${channel}）`);
+            const viewBtn = document.createElement('button');
+            viewBtn.type = 'button';
+            viewBtn.className = 'btn btn-secondary btn-sm';
+            viewBtn.textContent = '查看更新';
+            viewBtn.addEventListener('click', () => {
+              updateActionNote.hidden = false;
+              updateActionNote.className = 'inline-result mt-8';
+              updateActionNote.textContent = '已定位到 DSH 插件页的版本区块；下载与更新需要在宿主的确认对话框中手动确认。';
+            });
+            const release = document.createElement('span');
+            release.className = 'field-hint';
+            release.textContent = '不会自动下载或替换运行中的插件。';
+            updateResult.append(text, viewBtn, release);
+          }, 650);
+        });
+
+        /* dirty + save/reset */
+        function markDirty() {
+          dirty = true;
+          saveBtn.disabled = false;
+          resetBtn.disabled = false;
+          saveStatus.classList.remove('is-success');
+          saveStatus.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="2.2" fill="currentColor"/></svg><span>有未保存的更改</span>';
+          $('#save-status span').style.color = 'var(--dsw-alias-label-primary)';
+        }
+
+        form.addEventListener('input', (event) => {
+          const target = event.target;
+          if (target === workspaceInput) return;
+          if (target.closest('#debug-panel') && target.id === 'debug-maxPreviewChars') {
+            markDirty();
+            return;
+          }
+          if (target.closest('.preset-grid')) return;
+          markDirty();
+        });
+        form.addEventListener('change', (event) => {
+          const target = event.target;
+          if (target === workspaceInput) return;
+          markDirty();
+        });
+
+        function setSaveStatus(text, success) {
+          saveStatus.classList.toggle('is-success', success);
+          saveStatus.innerHTML = success
+            ? `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3 7.4 2.5 2.5L11 4.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>${text}</span>`
+            : `<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="2.2" fill="currentColor"/></svg><span>${text}</span>`;
+        }
+
+        saveBtn.addEventListener('click', () => {
+          dirty = false;
+          saveBtn.disabled = true;
+          resetBtn.disabled = true;
+          setSaveStatus('已保存并即时生效', true);
+        });
+
+        /* snapshot initial state for reset */
+        const initialState = (() => {
+          const inputs = $$('input, select, textarea', form).map((el) => ({
+            el,
+            value: el.value,
+            checked: el.checked,
+          }));
+          const pressed = $$('[data-segmented] button, .chips .chip, .preset-card', form).map((el) => ({
+            el,
+            pressed: el.getAttribute('aria-pressed'),
+            checked: el.getAttribute('aria-checked'),
+          }));
+          const workspaces = workspaceList.innerHTML;
+          const debugOpen = debugToggle.checked;
+          return { inputs, pressed, workspaces, debugOpen };
+        })();
+
+        resetBtn.addEventListener('click', () => {
+          for (const { el, value, checked } of initialState.inputs) {
+            el.value = value;
+            el.checked = checked;
+          }
+          for (const { el, pressed, checked } of initialState.pressed) {
+            if (pressed !== null) el.setAttribute('aria-pressed', pressed);
+            if (checked !== null) el.setAttribute('aria-checked', checked);
+          }
+          workspaceList.innerHTML = initialState.workspaces;
+          $$('.workspace-chip button', workspaceList).forEach(bindWorkspaceRemove);
+          debugToggle.checked = initialState.debugOpen;
+          syncDebugPanel();
+          debugTail.hidden = true;
+          tailBtn.setAttribute('aria-expanded', 'false');
+          tailBtn.textContent = '最近记录';
+          clearConfirm.hidden = true;
+          $('#debug-status-text').textContent = '2.4 MB · 1,204 条 · 最近写入 12:04:31';
+          $('#preview-chars-note').textContent = previewCharsInput.value || '0';
+          embeddingResult.className = 'inline-result mt-8';
+          embeddingResult.innerHTML = '尚未测试。将请求 <code>/v1/embeddings</code> 并回显延迟与维度。';
+          updateResult.className = 'inline-result mt-8';
+          updateResult.textContent = '上次后台检查：今天 09:12。';
+          updateActionNote.hidden = true;
+          selectedPreset = 'fusion';
+          syncPresetFromWindow();
+          dirty = false;
+          saveBtn.disabled = true;
+          resetBtn.disabled = true;
+          setSaveStatus('已还原到上次保存的配置', false);
+        });
+
+        syncPresetFromWindow();
+        setSaveStatus('所有更改已保存并即时生效', true);
+      })();
+    </script>
+  </body>
+</html>

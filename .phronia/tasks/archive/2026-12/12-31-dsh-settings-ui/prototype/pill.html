@@ -1,0 +1,776 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core Attention 运行态浮窗 · DSH 效果图</title>
+    <link rel="stylesheet" href="shared.css" />
+    <style>
+      .chat-shell {
+        display: flex;
+        flex-direction: column;
+        max-width: 860px;
+        height: 100vh;
+        margin: 0 auto;
+        padding: 0 16px;
+      }
+
+      .chat-top {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 14px 4px 10px;
+        border-bottom: 0.5px solid var(--ca-divider);
+      }
+
+      .chat-top .title {
+        flex: 1;
+        min-width: 0;
+        font-size: 14px;
+        line-height: 22px;
+        color: var(--dsw-alias-label-primary);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      .chat-scroll {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 16px;
+        padding: 22px 4px;
+        overflow-y: auto;
+      }
+
+      .msg-time {
+        align-self: center;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .msg-user {
+        align-self: flex-end;
+        max-width: 78%;
+        padding: 9px 12px;
+        border-radius: 14px 14px 4px 14px;
+        background: var(--dsw-specific-bubble);
+        color: var(--dsw-alias-label-primary);
+        font-size: 14px;
+        line-height: 1.65;
+      }
+
+      .msg-assistant {
+        align-self: flex-start;
+        max-width: 90%;
+        color: var(--dsw-alias-label-primary);
+        font-size: 14px;
+        line-height: 1.7;
+      }
+
+      .msg-assistant p {
+        margin: 0 0 8px;
+      }
+
+      .msg-assistant p:last-child {
+        margin-bottom: 0;
+      }
+
+      .msg-meta {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 10px;
+        margin-top: 8px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .msg-meta code {
+        padding: 1px 5px;
+        border-radius: 5px;
+        background: var(--ca-surface-subtle);
+        font-size: 12px;
+      }
+
+      .composer-area {
+        padding: 8px 0 14px;
+      }
+
+      .composer-card {
+        padding: 12px 14px 8px;
+        border: 0.5px solid var(--dsw-alias-border-l2);
+        border-radius: 18px;
+        background: var(--dsw-specific-input-major);
+        box-shadow: var(--dsw-shadow-lv1);
+      }
+
+      .composer-input {
+        min-height: 24px;
+        color: var(--dsw-alias-label-tertiary);
+        font-size: 14px;
+        line-height: 24px;
+      }
+
+      .composer-tools {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .model-chip {
+        display: inline-flex;
+        align-items: center;
+        min-height: 26px;
+        padding: 0 9px;
+        border-radius: 999px;
+        background: var(--ca-surface-subtle);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 20px;
+      }
+
+      .composer-spacer {
+        flex: 1;
+      }
+
+      .send-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 50%;
+        background: var(--dsw-alias-button-primary-fill);
+        color: var(--dsw-alias-label-primary-foreground);
+        font-size: 14px;
+        line-height: 1;
+      }
+
+      .composer-dock {
+        position: relative;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 36px;
+        padding: 8px 4px 0;
+      }
+
+      .pill-anchor {
+        position: relative;
+        display: inline-flex;
+      }
+
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 28px;
+        padding: 0 10px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 999px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+        transition: background-color 0.14s var(--ds-ease-in-out), border-color 0.14s var(--ds-ease-in-out);
+      }
+
+      .status-pill:hover {
+        border-color: var(--dsw-alias-border-l4);
+        background: var(--dsw-alias-interactive-bg-hover);
+      }
+
+      .status-pill .pill-number {
+        color: var(--dsw-alias-label-primary);
+        font-weight: 500;
+      }
+
+      .status-pill .pill-paused {
+        color: var(--ca-warn-text);
+        font-weight: 500;
+      }
+
+      .status-pill .pill-paused svg {
+        vertical-align: -2px;
+        margin-right: 3px;
+      }
+
+      .mini-bar {
+        display: flex;
+        width: 30px;
+        height: 6px;
+        gap: 1px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: var(--ca-surface-subtle);
+        flex: none;
+      }
+
+      .mini-seg {
+        height: 100%;
+      }
+
+      .mini-seg.core {
+        background: rgb(15, 17, 21);
+      }
+
+      .mini-seg.heavy {
+        background: rgb(73, 80, 90);
+      }
+
+      .mini-seg.mid {
+        background: rgb(124, 135, 148);
+      }
+
+      .mini-seg.light {
+        background: rgb(180, 189, 199);
+      }
+
+      .mini-seg.work {
+        background: rgb(65, 118, 230);
+      }
+
+      body[data-ds-dark-theme] .mini-seg.core {
+        background: rgb(249, 250, 251);
+      }
+
+      body[data-ds-dark-theme] .mini-seg.heavy {
+        background: rgb(183, 200, 254);
+      }
+
+      body[data-ds-dark-theme] .mini-seg.mid {
+        background: rgb(122, 170, 255);
+      }
+
+      body[data-ds-dark-theme] .mini-seg.light {
+        background: rgb(86, 134, 254);
+      }
+
+      body[data-ds-dark-theme] .mini-seg.work {
+        background: rgb(52, 65, 91);
+      }
+
+      .status-popover {
+        position: absolute;
+        left: 0;
+        bottom: calc(100% + 10px);
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        width: min(360px, calc(100vw - 32px));
+        max-height: min(84vh, 640px);
+        overflow: hidden;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 14px;
+        background: var(--dsw-alias-bg-layer-1);
+        box-shadow: var(--dsw-shadow-lv2);
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .status-popover[hidden] {
+        display: none;
+      }
+
+      .pop-head {
+        display: flex;
+        flex: none;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 14px 16px 10px;
+      }
+
+      .pop-body {
+        flex: 1;
+        min-height: 0;
+        padding: 0 16px 4px;
+        overflow-y: auto;
+      }
+
+      .pop-footer-wrap {
+        flex: none;
+        padding: 0 16px 14px;
+      }
+
+      .pop-eyebrow {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .pop-title {
+        margin: 0;
+        font-size: 15px;
+        line-height: 24px;
+        font-weight: 600;
+      }
+
+      .icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 18px;
+        line-height: 1;
+      }
+
+      .icon-btn:hover {
+        background: var(--dsw-alias-interactive-bg-hover);
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .usage-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 7px;
+      }
+
+      .usage-label {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .usage-value {
+        font-size: 14px;
+        line-height: 22px;
+        font-weight: 500;
+      }
+
+      .usage-unit {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        font-weight: 400;
+      }
+
+      .pop-bar {
+        display: flex;
+        width: 100%;
+        height: 10px;
+        gap: 2px;
+        overflow: hidden;
+        border-radius: 5px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .pop-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin-top: 7px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .pop-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .metric {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+
+      .metric-label {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .metric-value {
+        font-size: 15px;
+        line-height: 22px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .metric-sub {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+        overflow-wrap: anywhere;
+      }
+
+      .core-preview {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .core-preview-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .core-preview-body {
+        margin: 0;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--ca-surface-subtle);
+        color: var(--dsw-alias-label-primary);
+        font-size: 13px;
+        line-height: 1.6;
+        white-space: pre-line;
+        max-height: 96px;
+        overflow-y: auto;
+      }
+
+      .pop-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding-top: 10px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .pop-select {
+        width: auto;
+        min-width: 0;
+        flex: 1;
+        height: 32px;
+        font-size: 12.5px;
+      }
+
+      .pop-preset {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        min-width: 180px;
+      }
+
+      .pop-preset .field-label {
+        flex: none;
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .pop-note {
+        margin-top: 7px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 1.55;
+      }
+
+      .frozen-banner {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        margin-top: 10px;
+        padding: 8px 10px;
+        border-radius: 8px;
+        background: var(--dsw-alias-state-warn-tertiary);
+        color: var(--ca-warn-text);
+        font-size: 12.5px;
+        line-height: 1.55;
+      }
+
+      .frozen-banner[hidden] {
+        display: none;
+      }
+
+      .frozen-banner svg {
+        flex: none;
+        margin-top: 2px;
+      }
+
+      .pop-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .pop-link {
+        color: var(--ca-link-text);
+        font-size: 13px;
+        line-height: 20px;
+        text-decoration: none;
+      }
+
+      .pop-link:hover {
+        text-decoration: underline;
+      }
+
+      .pop-version {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+      }
+
+      @media (max-width: 560px) {
+        .chat-shell {
+          padding: 0 12px;
+        }
+
+        .msg-user {
+          max-width: 88%;
+        }
+
+        .msg-assistant {
+          max-width: 96%;
+        }
+
+        .pop-metrics {
+          grid-template-columns: 1fr;
+          gap: 10px;
+        }
+
+        .pop-select {
+          font-size: 16px;
+          height: 36px;
+        }
+
+        .pop-preset {
+          flex-basis: 100%;
+          min-width: 0;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="chat-shell">
+      <header class="chat-top">
+        <button class="back-link" type="button" aria-label="返回会话列表">
+          <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+            <path d="M8.5 3 4.5 7l4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          返回
+        </button>
+        <span class="title">会话 · 迁移脚本与超时参数核对</span>
+        <span class="tag">效果图</span>
+      </header>
+
+      <main class="chat-scroll" aria-label="会话内容预览">
+        <span class="msg-time">今天 12:03</span>
+        <div class="msg-user">帮我把上周的迁移脚本和超时参数整理一下，顺便确认 850ms 的阈值是不是还在用。</div>
+        <div class="msg-assistant">
+          <p>我查了会话记录：迁移脚本在 <code>scripts/migrate.sh</code>，850ms 阈值仍用于重试前的等待判定；超时参数从 <code>core.attention.timeoutMs</code> 读取，默认 5000ms。</p>
+          <p>需要我把这些结论写进 Core Memory 吗？目前 Core Memory 里已保留“时间统一 UTC”和“密钥只通过环境变量注入”两条约束。</p>
+          <div class="msg-meta">
+            <span>已读取 3 个文件</span>
+            <span>·</span>
+            <span>2 次工具调用</span>
+          </div>
+        </div>
+      </main>
+
+      <div class="composer-area">
+        <div class="composer-card">
+          <div class="composer-input">继续输入消息…</div>
+          <div class="composer-tools">
+            <span class="model-chip">DeepSeek V4.1</span>
+            <span class="composer-spacer"></span>
+            <span class="send-btn" aria-hidden="true">↑</span>
+          </div>
+        </div>
+        <div class="composer-dock">
+          <div class="pill-anchor">
+            <button
+              class="status-pill"
+              id="pill"
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded="true"
+              aria-controls="status-popover"
+              title="窗口用量 54,120 / 90,112 tokens · 缓存命中率 97.4%"
+            >
+              <span class="mini-bar" aria-hidden="true">
+                <span class="mini-seg core" style="width: 7.4%"></span>
+                <span class="mini-seg heavy" style="width: 15.1%"></span>
+                <span class="mini-seg mid" style="width: 15.1%"></span>
+                <span class="mini-seg work" style="width: 62.4%"></span>
+              </span>
+              <span class="pill-number tabular">54K / 90K</span>
+              <span>·</span>
+              <span class="tabular">97.4%</span>
+              <span class="pill-paused" id="pill-paused" hidden>
+                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <rect x="2" y="1.5" width="2.2" height="7" rx="0.6" fill="currentColor" />
+                  <rect x="5.8" y="1.5" width="2.2" height="7" rx="0.6" fill="currentColor" />
+                </svg>
+                已暂停
+              </span>
+            </button>
+
+            <div class="status-popover" id="status-popover" role="dialog" aria-labelledby="popover-title">
+              <div class="pop-head">
+                <div>
+                  <div class="pop-eyebrow">Core Attention</div>
+                  <h2 class="pop-title" id="popover-title">当前会话</h2>
+                </div>
+                <button class="icon-btn" id="pop-close" type="button" aria-label="关闭浮层">×</button>
+              </div>
+
+              <div class="pop-body">
+                <div class="usage-head">
+                  <span class="usage-label">窗口用量</span>
+                  <span class="usage-value tabular">54,120 / 90,112 <span class="usage-unit">tokens</span></span>
+                </div>
+                <div class="pop-bar" aria-hidden="true">
+                  <span class="window-seg core" style="width: 7.4%"></span>
+                  <span class="window-seg heavy" style="width: 15.1%"></span>
+                  <span class="window-seg mid" style="width: 15.1%"></span>
+                  <span class="window-seg work" style="width: 62.4%"></span>
+                </div>
+                <div class="pop-legend">
+                  <span class="legend-item"><span class="legend-dot core"></span>Core Memory 4K</span>
+                  <span class="legend-item"><span class="legend-dot heavy"></span>HEAVY 8K</span>
+                  <span class="legend-item"><span class="legend-dot mid"></span>MID 8K</span>
+                  <span class="legend-item"><span class="legend-dot work"></span>Work 34K</span>
+                </div>
+
+                <div class="pop-metrics">
+                  <div class="metric">
+                    <span class="metric-label">缓存命中率</span>
+                    <span class="metric-value">97.4%</span>
+                    <span class="metric-sub">52,700 / 54,120 · 3 次请求</span>
+                  </div>
+                  <div class="metric">
+                    <span class="metric-label">本会话压缩</span>
+                    <span class="metric-value">降级 1 · 合并 0</span>
+                    <span class="metric-sub">本地折叠 2 · 卸载 1 · 拒绝 4</span>
+                  </div>
+                </div>
+
+                <div class="core-preview">
+                  <div class="core-preview-head">
+                    <span>Core Memory 只读预览</span>
+                    <span class="tag">2 条</span>
+                  </div>
+                  <p class="core-preview-body">- 时间统一使用 UTC（跨时区日志对齐）
+- 不打印 API Key / Token；凭证通过环境变量注入</p>
+                </div>
+              </div>
+
+              <div class="pop-footer-wrap">
+                <div class="pop-controls">
+                  <button class="btn btn-secondary btn-sm" id="freeze-btn" type="button">暂停压缩</button>
+                  <div class="pop-preset">
+                    <label class="field-label" for="temp-preset">临时预设</label>
+                    <select class="select pop-select" id="temp-preset">
+                      <option value="">跟随全局（fusion）</option>
+                      <option value="tight">紧凑 tight</option>
+                      <option value="long">长窗口 long</option>
+                      <option value="ultra">超长 ultra</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="pop-note">临时预设与暂停仅作用于当前会话，不修改全局设置。</div>
+
+                <div class="frozen-banner" id="frozen-banner" hidden role="status">
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+                    <rect x="3" y="2" width="2.8" height="10" rx="0.8" fill="currentColor" />
+                    <rect x="8.2" y="2" width="2.8" height="10" rx="0.8" fill="currentColor" />
+                  </svg>
+                  <span>已暂停压缩：常规压力压缩与卸载已跳过，context-overflow 仍保留基础兜底。</span>
+                </div>
+
+                <div class="pop-footer">
+                  <a class="pop-link" href="settings.html">打开 Core Attention 设置 →</a>
+                  <span class="pop-version">v0.1.2</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      (() => {
+        const params = new URLSearchParams(location.search);
+        if (params.get('theme') === 'dark') document.body.setAttribute('data-ds-dark-theme', '');
+        if (params.get('state') === 'frozen') {
+          // no-op; state is driven by the Freeze button below
+        }
+
+        const $ = (sel, root = document) => root.querySelector(sel);
+        const pill = $('#pill');
+        const popover = $('#status-popover');
+        const popClose = $('#pop-close');
+        const freezeBtn = $('#freeze-btn');
+        const frozenBanner = $('#frozen-banner');
+        const pillPaused = $('#pill-paused');
+        const tempPreset = $('#temp-preset');
+
+        let frozen = false;
+
+        function setOpen(open) {
+          popover.hidden = !open;
+          pill.setAttribute('aria-expanded', String(open));
+          if (open) {
+            const first = popover.querySelector('#pop-close');
+            first?.focus();
+          } else {
+            pill.focus();
+          }
+        }
+
+        pill.addEventListener('click', () => setOpen(popover.hidden));
+        popClose.addEventListener('click', () => setOpen(false));
+
+        document.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape' && !popover.hidden) {
+            event.preventDefault();
+            setOpen(false);
+          }
+        });
+
+        document.addEventListener('click', (event) => {
+          if (popover.hidden) return;
+          if (event.target.closest('.pill-anchor')) return;
+          setOpen(false);
+        });
+
+        freezeBtn.addEventListener('click', () => {
+          frozen = !frozen;
+          freezeBtn.textContent = frozen ? '恢复压缩' : '暂停压缩';
+          frozenBanner.hidden = !frozen;
+          pillPaused.hidden = !frozen;
+          pill.setAttribute('title', frozen ? '窗口用量 54,120 / 90,112 tokens · 已暂停压缩' : '窗口用量 54,120 / 90,112 tokens · 缓存命中率 97.4%');
+        });
+
+        tempPreset.addEventListener('change', () => {
+          const value = tempPreset.value;
+          pill.setAttribute('data-preset', value || 'fusion');
+        });
+
+        // keep popover open on initial load for review; close it silently if requested via query param
+        if (params.get('open') === '0') {
+          popover.hidden = true;
+          pill.setAttribute('aria-expanded', 'false');
+        }
+      })();
+    </script>
+  </body>
+</html>
