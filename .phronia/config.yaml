@@ -156,19 +156,3 @@ channel:
 #
 # prompt_injection:
 #   skip_keyword: "no-trellis"   # "" disables the escape hatch entirely
-
-# Auto-detected monorepo packages
-packages:
-  dsh:
-    path: packages/adapter-dsh
-  cli:
-    path: packages/cli
-  conformance:
-    path: packages/conformance
-  core:
-    path: packages/core
-  retriever-hybrid:
-    path: packages/retriever-hybrid
-  runtime:
-    path: packages/runtime
-default_package: @core-attention/dsh
