@@ -19,7 +19,7 @@ import {
 	toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { DshSessionLogPort, hasProtectedReasoningBlocks, messageText } from './dsh-log-port.js'
+import { appendInjectedUserMessage, DshSessionLogPort, hasProtectedReasoningBlocks, messageText } from './dsh-log-port.js'
 import type { DshEvent, DshMessage, DshSession } from './dsh-log-port.js'
 
 export { DshSessionLogPort, hasProtectedReasoningBlocks, messageText }
@@ -95,8 +95,8 @@ export function createDshHostPort(options: CreateDshHostPortOptions): HarnessHos
 		isBalancedAfter: (seq: number) => toolPairingBalancedAfter(session, seq),
 		pruneToolResults: pruneSession ? () => pruneSession(session) : undefined,
 		injectRecallBlock: (text: string) => {
-			session.append(
-				'user/message',
+			appendInjectedUserMessage(
+				session,
 				createUserMessage({
 					content: [{ type: 'text', text }],
 					source: compactCheckpointSource('core-attention-recall'),

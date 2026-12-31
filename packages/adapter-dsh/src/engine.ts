@@ -14,7 +14,8 @@ import { AttentionOrchestrator, DebugLog } from '@core-attention/runtime'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import type { DshContext, SummarizationInput, SummaryResult } from '@deepseek-ai/dsh-compaction-basic'
-import { freezeMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, freezeMessage } from '@deepseek-ai/dsh-llm'
+import type { Message } from '@deepseek-ai/dsh-llm'
 import { configSchema } from './config-schema.js'
 import { requiresReloadFields, unwrapConfig } from './config-utils.js'
 import { createDshHostPort, DshSessionLogPort, messageText } from './dsh-port.js'
@@ -430,8 +431,10 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 				pending.end,
 			)
 			if (anchors) {
-				const groundingMessage = {
-					role: 'user',
+				// DSH 0.4 compaction-basic's recentMessages() reads message.source.kind
+				// and expects a proper identified user message; build one through the
+				// host helper so both the source and id invariants hold.
+				const groundingMessage = createUserMessage({
 					content: [
 						{
 							type: 'text',
@@ -440,10 +443,8 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 								anchors,
 						},
 					],
-					// DSH 0.4 compaction-basic's recentMessages() reads message.source.kind;
-					// synthetic user messages must carry a valid source.
 					source: { kind: 'user' },
-				}
+				}) as Message
 				effectiveInput = {
 					...input,
 					messages: [...(input.messages ?? []), groundingMessage],

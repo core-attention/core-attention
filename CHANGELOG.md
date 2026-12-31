@@ -2,6 +2,13 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.2.3] - 2026-12-31
+
+### DSH 0.4 Runtime Compatibility Fixes
+- Fixed recall injection on DSH 0.4: plugin-appended `user/message` surface events now pass the required `{ surfaceOp: 'append' }` marker, which DSH 0.4 validates on every surface-eligible append.
+- Merge grounding messages are now built with the host `createUserMessage` helper (stable id, `role: 'user'`, `source: { kind: 'user' }`) so DSH 0.4 `compactRegion`/`recentMessages` accept them as proper dialogue messages.
+- Added unit coverage for the injected user-message surface intent.
+
 ## [0.2.2] - 2026-12-31
 
 ### DSH 0.4 Compatibility Fixes

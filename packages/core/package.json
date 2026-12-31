@@ -1,6 +1,6 @@
 {
   "name": "@core-attention/core",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Pure progressive-forgetting policy engine, convergence state machine, safety guards, and canonical SPI types for Core Attention.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Core Attention Contributors (jdjingdian)",

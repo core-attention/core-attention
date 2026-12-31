@@ -51,6 +51,17 @@ export interface DshSession {
 	append(type: string, payload: unknown, options?: unknown): { seq?: number } | void
 }
 
+/**
+ * Append one plugin-injected `user/message` to the session surface.
+ *
+ * DSH 0.4 requires an explicit `surfaceOp` marker on every surface-eligible
+ * append (`session event "user/message" is surface-eligible and requires a
+ * surfaceOp marker`); older DSH versions accept the same third options arg.
+ */
+export function appendInjectedUserMessage(session: DshSession, message: unknown): void {
+	session.append('user/message', message, { surfaceOp: 'append' })
+}
+
 /** Flatten a DSH derived message's content blocks to plain text. */
 export function messageText(message: DshMessage | null | undefined): string {
 	if (!message) return ''
