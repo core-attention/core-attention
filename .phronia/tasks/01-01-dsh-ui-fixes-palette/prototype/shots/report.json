@@ -1,0 +1,87 @@
+[
+  {
+    "file": "stitch.png",
+    "width": 1344,
+    "height": 988,
+    "columns": 2,
+    "items": [
+      {
+        "naturalWidth": 1160,
+        "naturalHeight": 780,
+        "scale": 1,
+        "renderScale": 0.5517241379310345,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 1160,
+          "height": 780
+        },
+        "width": 640,
+        "height": 430,
+        "labelHeight": 32,
+        "x": 24,
+        "y": 24,
+        "label": "C 蓝灰梯度 · 亮色",
+        "labelY": 462
+      },
+      {
+        "naturalWidth": 1160,
+        "naturalHeight": 780,
+        "scale": 1,
+        "renderScale": 0.5517241379310345,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 1160,
+          "height": 780
+        },
+        "width": 640,
+        "height": 430,
+        "labelHeight": 32,
+        "x": 680,
+        "y": 24,
+        "label": "C 蓝灰梯度 · 暗色",
+        "labelY": 462
+      },
+      {
+        "naturalWidth": 1160,
+        "naturalHeight": 780,
+        "scale": 1,
+        "renderScale": 0.5517241379310345,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 1160,
+          "height": 780
+        },
+        "width": 640,
+        "height": 430,
+        "labelHeight": 32,
+        "x": 24,
+        "y": 502,
+        "label": "D 石墨灰+蓝Work · 亮色",
+        "labelY": 940
+      },
+      {
+        "naturalWidth": 1160,
+        "naturalHeight": 780,
+        "scale": 1,
+        "renderScale": 0.5517241379310345,
+        "sourceCrop": {
+          "x": 0,
+          "y": 0,
+          "width": 1160,
+          "height": 780
+        },
+        "width": 640,
+        "height": 430,
+        "labelHeight": 32,
+        "x": 680,
+        "y": 502,
+        "label": "D 石墨灰+蓝Work · 暗色",
+        "labelY": 940
+      }
+    ],
+    "issues": []
+  }
+]

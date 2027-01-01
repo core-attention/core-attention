@@ -448,19 +448,27 @@ export function StatusPopover({
 						)}
 
 						<div className="ca-pop-metrics">
-							<div className="ca-pop-metric">
-								<span className="ca-pop-metric-label">{t('popover.metric.cache')}</span>
-								<span className="ca-pop-metric-value ca-tabular">{formatHitRate(view.cache)}</span>
-								<span className="ca-pop-metric-sub ca-tabular">
-									{view.cache !== null && view.cache.requests > 0
-										? t('popover.metric.cacheSub', {
-												read: formatInt(view.cache.cacheReadTokens),
-												input: formatInt(view.cache.inputTokens),
-												requests: formatInt(view.cache.requests),
-											})
-										: t('popover.metric.cacheEmpty')}
-								</span>
-							</div>
+								<div className="ca-pop-metric">
+									<span className="ca-pop-metric-label-row">
+										<span className="ca-pop-metric-label">{t('popover.metric.cache')}</span>
+										{view.cache !== null && view.cache.requests > 0 ? (
+											<span className="ca-pop-metric-count ca-tabular">
+												{t('popover.metric.cacheRequests', {
+													count: formatInt(view.cache.requests),
+												})}
+											</span>
+										) : null}
+									</span>
+									<span className="ca-pop-metric-value ca-tabular">{formatHitRate(view.cache)}</span>
+									<span className="ca-pop-metric-sub ca-tabular">
+										{view.cache !== null && view.cache.requests > 0
+											? t('popover.metric.cacheSub', {
+													read: formatInt(view.cache.cacheReadTokens),
+													input: formatInt(view.cache.inputTokens),
+												})
+											: t('popover.metric.cacheEmpty')}
+									</span>
+								</div>
 							<div className="ca-pop-metric">
 								<span className="ca-pop-metric-label">{t('popover.metric.compactions')}</span>
 								{(() => {

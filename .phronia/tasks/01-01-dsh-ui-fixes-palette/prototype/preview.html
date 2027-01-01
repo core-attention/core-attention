@@ -1,0 +1,1139 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Core Attention · DSH UI 调整效果图</title>
+    <style>
+      /* ---------- DSH host tokens (light) ---------- */
+      :root {
+        --dsh-font-family-text-default: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', 'Helvetica Neue', Helvetica, Arial, sans-serif;
+        --dsh-font-family-code-default: 'SF Mono', 'JetBrains Mono', 'Fira Code', Consolas,
+          'Liberation Mono', Menlo, 'PingFang SC', 'Microsoft YaHei';
+        --dsw-shadow-lv1: 0 2px 4px 0 rgba(0, 0, 0, 0.05);
+        --dsw-shadow-lv2: 0 4px 12px 0 rgba(0, 0, 0, 0.02), 0 2px 8px 0 rgba(0, 0, 0, 0.04);
+        --ds-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+        --ds-transition-duration: 0.2s;
+      }
+
+      body {
+        --dsw-alias-bg-base: rgb(255, 255, 255);
+        --dsw-alias-bg-layer-1: rgb(255, 255, 255);
+        --dsw-alias-bg-module-platform: rgb(245, 246, 247);
+        --dsw-alias-bg-skeleton: rgba(0, 0, 0, 0.04);
+        --dsw-alias-label-primary: rgb(15, 17, 21);
+        --dsw-alias-label-secondary: rgb(97, 102, 107);
+        --dsw-alias-label-tertiary: rgb(129, 133, 140);
+        --dsw-alias-label-primary-foreground: rgb(255, 255, 255);
+        --dsw-alias-border-l2: rgba(0, 0, 0, 0.1);
+        --dsw-alias-border-l3: rgba(0, 0, 0, 0.12);
+        --dsw-alias-border-l4: rgba(0, 0, 0, 0.16);
+        --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, 0.06);
+        --dsw-alias-interactive-bg-active: rgba(38, 49, 72, 0.1);
+        --dsw-alias-state-business-primary: rgb(65, 118, 230);
+        --dsw-alias-state-business-tertiary: rgb(228, 237, 253);
+        --dsw-alias-state-error-primary: rgb(236, 19, 19);
+        --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+        --dsw-alias-state-warn-tertiary: rgb(254, 245, 231);
+        --dsw-alias-state-success-primary: rgb(34, 197, 94);
+        --dsw-alias-button-primary-fill: rgb(15, 17, 21);
+        --dsw-alias-button-primary-hover: rgb(60, 60, 61);
+      }
+
+      body[data-ds-dark-theme] {
+        --dsw-alias-bg-base: rgb(21, 21, 23);
+        --dsw-alias-bg-layer-1: rgb(35, 35, 36);
+        --dsw-alias-bg-module-platform: rgb(44, 44, 46);
+        --dsw-alias-bg-skeleton: rgba(255, 255, 255, 0.08);
+        --dsw-alias-label-primary: rgb(249, 250, 251);
+        --dsw-alias-label-secondary: rgb(207, 211, 214);
+        --dsw-alias-label-tertiary: rgb(173, 178, 184);
+        --dsw-alias-label-primary-foreground: rgb(15, 17, 21);
+        --dsw-alias-border-l2: rgba(255, 255, 255, 0.12);
+        --dsw-alias-border-l3: rgba(255, 255, 255, 0.16);
+        --dsw-alias-border-l4: rgba(255, 255, 255, 0.2);
+        --dsw-alias-interactive-bg-hover: rgba(255, 255, 255, 0.08);
+        --dsw-alias-interactive-bg-active: rgba(255, 255, 255, 0.14);
+        --dsw-alias-state-business-primary: rgb(122, 170, 255);
+        --dsw-alias-state-business-tertiary: rgb(52, 65, 91);
+        --dsw-alias-state-error-primary: rgb(242, 90, 90);
+        --dsw-alias-state-warn-primary: rgb(245, 158, 11);
+        --dsw-alias-state-warn-tertiary: rgb(39, 36, 31);
+        --dsw-alias-state-success-primary: rgb(78, 209, 126);
+        --dsw-alias-button-primary-fill: rgb(249, 250, 251);
+        --dsw-alias-button-primary-hover: rgb(207, 211, 214);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+
+      body {
+        min-height: 100vh;
+        background: var(--dsw-alias-bg-module-platform);
+        color: var(--dsw-alias-label-primary);
+        font-family: var(--dsh-font-family-text-default);
+        font-size: 14px;
+        line-height: 1.5;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      .preview-page {
+        width: 1160px;
+        margin: 0 auto;
+        padding: 26px 30px 34px;
+      }
+
+      .preview-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        margin-bottom: 18px;
+      }
+
+      .preview-title {
+        margin: 0;
+        font-size: 18px;
+        line-height: 26px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+
+      .preview-sub {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .preview-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 360px;
+        gap: 22px;
+        align-items: start;
+      }
+
+      .preview-col {
+        display: flex;
+        flex-direction: column;
+        gap: 18px;
+        min-width: 0;
+      }
+
+      .panel {
+        padding: 16px 18px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 12px;
+        background: var(--dsw-alias-bg-base);
+      }
+
+      .panel-label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin-bottom: 12px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+        letter-spacing: 0.02em;
+      }
+
+      .panel-label strong {
+        color: var(--dsw-alias-label-primary);
+        font-weight: 500;
+      }
+
+      /* ---------- palette swatches ---------- */
+      .tier-swatches {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 16px;
+      }
+
+      .ca-root.tier-swatches {
+        flex-direction: row;
+        align-items: center;
+        gap: 10px 22px;
+      }
+
+      .tier-swatch {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .tier-swatch i {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        flex: none;
+      }
+
+      /* ---------- core attention client variables ---------- */
+      .ca-root,
+      .ca-pill-root {
+        --ca-surface-subtle: color-mix(in srgb, var(--dsw-alias-bg-module-platform) 72%, var(--dsw-alias-bg-base));
+        --ca-divider: var(--dsw-alias-border-l2);
+        --ca-warn-text: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 55%, var(--dsw-alias-label-primary));
+        --ca-success-text: color-mix(in srgb, var(--dsw-alias-state-success-primary) 58%, var(--dsw-alias-label-primary));
+        --ca-danger-text: color-mix(in srgb, var(--dsw-alias-state-error-primary) 78%, var(--dsw-alias-label-primary));
+        --ca-link-text: color-mix(in srgb, var(--dsw-alias-state-business-primary) 78%, var(--dsw-alias-label-primary));
+        --ca-ease: var(--ds-ease-in-out, cubic-bezier(0.4, 0, 0.2, 1));
+        --ca-duration: var(--ds-transition-duration, 0.2s);
+        --ca-tier-core: var(--dsw-alias-label-primary);
+        --ca-tier-heavy: #7c2d12;
+        --ca-tier-mid: #b45309;
+        --ca-tier-light: #bfb5a7;
+        --ca-tier-work: #f97316;
+        --ca-tier-other: color-mix(in srgb, var(--dsw-alias-label-tertiary) 68%, var(--dsw-alias-bg-base));
+      }
+
+      body[data-ds-dark-theme] .ca-root,
+      body[data-ds-dark-theme] .ca-pill-root {
+        --ca-tier-heavy: #c2410c;
+        --ca-tier-mid: #d97706;
+        --ca-tier-light: #78716c;
+        --ca-tier-work: #fb923c;
+      }
+
+      /* Palette variant C (recommended): blue-grey ramp, no extra hue */
+      body.palette-steel .ca-root,
+      body.palette-steel .ca-pill-root {
+        --ca-tier-core: var(--dsw-alias-label-primary);
+        --ca-tier-heavy: #33415c;
+        --ca-tier-mid: #66789a;
+        --ca-tier-light: #b3c0d3;
+        --ca-tier-work: #3b82f6;
+      }
+
+      body.palette-steel[data-ds-dark-theme] .ca-root,
+      body.palette-steel[data-ds-dark-theme] .ca-pill-root {
+        --ca-tier-heavy: #aab8d6;
+        --ca-tier-mid: #8695b5;
+        --ca-tier-light: #64748b;
+        --ca-tier-work: #60a5fa;
+      }
+
+      /* Palette variant D: neutral graphite memory + blue Work */
+      body.palette-graphite .ca-root,
+      body.palette-graphite .ca-pill-root {
+        --ca-tier-core: var(--dsw-alias-label-primary);
+        --ca-tier-heavy: #374151;
+        --ca-tier-mid: #6b7280;
+        --ca-tier-light: #d1d5db;
+        --ca-tier-work: #3b82f6;
+      }
+
+      body.palette-graphite[data-ds-dark-theme] .ca-root,
+      body.palette-graphite[data-ds-dark-theme] .ca-pill-root {
+        --ca-tier-heavy: #cbd5e1;
+        --ca-tier-mid: #94a3b8;
+        --ca-tier-light: #64748b;
+        --ca-tier-work: #60a5fa;
+      }
+
+      /* Palette variant A: cool blue-teal ramp */
+      body.palette-blue .ca-root,
+      body.palette-blue .ca-pill-root {
+        --ca-tier-core: var(--dsw-alias-label-primary);
+        --ca-tier-heavy: #1e3a8a;
+        --ca-tier-mid: #0f766e;
+        --ca-tier-light: #c2ccd9;
+        --ca-tier-work: #3b82f6;
+      }
+
+      body.palette-blue[data-ds-dark-theme] .ca-root,
+      body.palette-blue[data-ds-dark-theme] .ca-pill-root {
+        --ca-tier-heavy: #818cf8;
+        --ca-tier-mid: #2dd4bf;
+        --ca-tier-light: #64748b;
+        --ca-tier-work: #60a5fa;
+      }
+
+      /* Palette variant B: host blue + cool neutrals */
+      body.palette-calm .ca-root,
+      body.palette-calm .ca-pill-root {
+        --ca-tier-core: var(--dsw-alias-label-primary);
+        --ca-tier-heavy: #1e3a8a;
+        --ca-tier-mid: #64748b;
+        --ca-tier-light: #cbd5e1;
+        --ca-tier-work: var(--dsw-alias-state-business-primary);
+      }
+
+      body.palette-calm[data-ds-dark-theme] .ca-root,
+      body.palette-calm[data-ds-dark-theme] .ca-pill-root {
+        --ca-tier-heavy: #818cf8;
+        --ca-tier-mid: #94a3b8;
+        --ca-tier-light: #64748b;
+        --ca-tier-work: var(--dsw-alias-state-business-primary);
+      }
+
+      .ca-root {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        min-width: 0;
+        color: var(--dsw-alias-label-primary);
+        font-family: inherit;
+        font-size: 14px;
+        line-height: 1.5;
+      }
+
+      .ca-root :where(button, input, select, textarea) {
+        font: inherit;
+        color: inherit;
+      }
+
+      .ca-root :where(button) {
+        cursor: pointer;
+      }
+
+      .ca-root :where(button, summary, a):focus-visible {
+        outline: 2px solid var(--dsw-alias-state-business-primary);
+        outline-offset: 2px;
+      }
+
+      /* ---------- buttons ---------- */
+      .ca-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 34px;
+        padding: 0 14px;
+        border: 0.5px solid transparent;
+        border-radius: 999px;
+        background: transparent;
+        color: var(--dsw-alias-label-primary);
+        font-size: 14px;
+        line-height: 22px;
+        white-space: nowrap;
+        transition: background-color var(--ca-duration) var(--ca-ease), border-color var(--ca-duration) var(--ca-ease);
+      }
+
+      .ca-btn-ghost {
+        padding: 0 10px;
+      }
+
+      .ca-btn-primary {
+        background: var(--dsw-alias-button-primary-fill);
+        color: var(--dsw-alias-label-primary-foreground);
+      }
+
+      .ca-btn-secondary {
+        background: var(--dsw-alias-bg-module-platform);
+        color: var(--dsw-alias-label-primary);
+      }
+
+      .ca-btn-sm {
+        min-height: 28px;
+        padding: 0 10px;
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .ca-link-btn {
+        border: 0;
+        padding: 0;
+        background: transparent;
+        color: var(--ca-link-text);
+        font-size: 13px;
+        line-height: 20px;
+        text-decoration: none;
+      }
+
+      .ca-tabular {
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* ---------- window preview ---------- */
+      .ca-window-preview {
+        padding: 12px 14px;
+        border-radius: 10px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .ca-window-preview-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin-bottom: 8px;
+      }
+
+      .ca-window-preview-title {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .ca-window-preview-cap {
+        color: var(--dsw-alias-label-primary);
+        font-size: 13px;
+        line-height: 20px;
+        font-weight: 500;
+      }
+
+      .ca-window-bar {
+        display: flex;
+        width: 100%;
+        height: 12px;
+        gap: 2px;
+        overflow: hidden;
+        border-radius: 6px;
+        background: var(--dsw-alias-bg-base);
+      }
+
+      .ca-window-seg {
+        min-width: 0;
+        height: 100%;
+      }
+
+      .ca-window-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px 14px;
+        margin-top: 8px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 12.5px;
+        line-height: 20px;
+      }
+
+      .ca-legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .ca-legend-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        flex: none;
+      }
+
+      /* ---------- unified tier palette ---------- */
+      .ca-window-seg.core,
+      .ca-legend-dot.core,
+      .ca-pill-seg.is-core,
+      .ca-pop-seg.is-core,
+      .ca-legend-dot.is-core {
+        background: var(--ca-tier-core);
+      }
+
+      .ca-window-seg.heavy,
+      .ca-legend-dot.heavy,
+      .ca-pill-seg.is-heavy,
+      .ca-pop-seg.is-heavy,
+      .ca-legend-dot.is-heavy {
+        background: var(--ca-tier-heavy);
+      }
+
+      .ca-window-seg.mid,
+      .ca-legend-dot.mid,
+      .ca-pill-seg.is-mid,
+      .ca-pop-seg.is-mid,
+      .ca-legend-dot.is-mid {
+        background: var(--ca-tier-mid);
+      }
+
+      .ca-window-seg.light,
+      .ca-legend-dot.light,
+      .ca-pill-seg.is-light,
+      .ca-pop-seg.is-light,
+      .ca-legend-dot.is-light {
+        background: var(--ca-tier-light);
+      }
+
+      .ca-window-seg.work,
+      .ca-legend-dot.work,
+      .ca-pill-seg.is-work,
+      .ca-pop-seg.is-work,
+      .ca-legend-dot.is-work {
+        background: var(--ca-tier-work);
+      }
+
+      .ca-pill-seg.is-other,
+      .ca-pop-seg.is-other,
+      .ca-legend-dot.is-other {
+        background: var(--ca-tier-other);
+      }
+
+      /* ---------- settings save bar ---------- */
+      .ca-save-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding-top: 12px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .ca-save-status {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .ca-save-status svg {
+        flex: none;
+      }
+
+      .ca-save-actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex: none;
+      }
+
+      .ca-section-extra {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .ca-tag-warn {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: var(--dsw-alias-state-warn-tertiary);
+        color: var(--ca-warn-text);
+        font-size: 12px;
+        line-height: 20px;
+        white-space: nowrap;
+      }
+
+      /* ---------- host composer dock mock ---------- */
+      .dock-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .host-composer {
+        padding: 10px 14px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 14px;
+        background: var(--dsw-alias-bg-base);
+      }
+
+      .host-input {
+        padding: 8px 2px 14px;
+        color: var(--dsw-alias-label-tertiary);
+        font-size: 13px;
+        line-height: 20px;
+      }
+
+      .host-dock {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px 12px;
+      }
+
+      .host-dock-meta {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+
+      .host-dock-meta svg {
+        flex: none;
+      }
+
+      /* ---------- pill (new compact sizing) ---------- */
+      .ca-pill-root {
+        color: var(--dsw-alias-label-primary);
+        font-family: inherit;
+      }
+
+      .ca-pill-root :where(button, select) {
+        font: inherit;
+        color: inherit;
+      }
+
+      .ca-pill-root :where(button, select) {
+        cursor: pointer;
+      }
+
+      .ca-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        max-width: 100%;
+        padding: 0 8px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 999px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+
+      .ca-pill-minibar {
+        display: flex;
+        flex: none;
+        width: 24px;
+        height: 5px;
+        gap: 1px;
+        overflow: hidden;
+        border-radius: 3px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .ca-pill-seg {
+        height: 100%;
+        min-width: 0;
+      }
+
+      .ca-pill-values {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .ca-pill-number {
+        color: var(--dsw-alias-label-primary);
+        font-weight: 500;
+      }
+
+      .ca-pill-sep,
+      .ca-pill-rate {
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      /* ---------- popover (new compact sizing) ---------- */
+      .ca-status-popover {
+        display: flex;
+        flex-direction: column;
+        width: min(340px, calc(100vw - 16px));
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 12px;
+        background: var(--dsw-alias-bg-layer-1);
+        box-shadow: var(--dsw-shadow-lv2);
+        color: var(--dsw-alias-label-primary);
+        font-size: 12px;
+        line-height: 18px;
+      }
+
+      .ca-pop-head {
+        display: flex;
+        flex: none;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 12px 14px 8px;
+      }
+
+      .ca-pop-heading {
+        min-width: 0;
+      }
+
+      .ca-pop-eyebrow {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        line-height: 16px;
+      }
+
+      .ca-pop-title {
+        margin: 0;
+        font-size: 14px;
+        line-height: 20px;
+        font-weight: 600;
+      }
+
+      .ca-pop-icon-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex: none;
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--dsw-alias-label-secondary);
+      }
+
+      .ca-pop-body {
+        padding: 0 14px 2px;
+      }
+
+      .ca-pop-usage-head {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 6px;
+      }
+
+      .ca-pop-usage-label {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+
+      .ca-pop-usage-value {
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 600;
+      }
+
+      .ca-pop-usage-unit {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        font-weight: 400;
+      }
+
+      .ca-pop-bar {
+        display: flex;
+        width: 100%;
+        height: 8px;
+        gap: 2px;
+        overflow: hidden;
+        border-radius: 4px;
+        background: var(--ca-surface-subtle);
+      }
+
+      .ca-pop-seg {
+        height: 100%;
+        min-width: 0;
+      }
+
+      .ca-pop-legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        margin: 6px 0 0;
+        padding: 0;
+        list-style: none;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+
+      .ca-pop-legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+
+      .ca-pop-metrics {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .ca-pop-metric {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+
+      .ca-pop-metric-label-row {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 6px;
+      }
+
+      .ca-pop-metric-label {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+
+      .ca-pop-metric-count {
+        flex: none;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+
+      .ca-pop-metric-value {
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 500;
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+      }
+
+      .ca-pop-metric-sub {
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+        overflow-wrap: anywhere;
+      }
+
+      .ca-pop-core {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .ca-pop-core-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 4px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+
+      .ca-pop-core-count {
+        flex: none;
+        font-size: 11px;
+      }
+
+      .ca-pop-core-empty {
+        margin: 0;
+        padding: 7px 9px;
+        border-radius: 8px;
+        background: var(--ca-surface-subtle);
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+
+      .ca-pop-footer-wrap {
+        padding: 0 14px 12px;
+      }
+
+      .ca-pop-controls {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        padding-top: 8px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .ca-pop-freeze {
+        min-width: 84px;
+        min-height: 28px;
+        padding: 0 10px;
+        font-size: 12px;
+        line-height: 16px;
+      }
+
+      .ca-pop-preset {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: 1;
+        min-width: 180px;
+      }
+
+      .ca-pop-preset .ca-field-label {
+        flex: none;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 16px;
+      }
+
+      .ca-pop-select-wrap {
+        position: relative;
+        display: flex;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .ca-pop-select {
+        flex: 1;
+        width: auto;
+        min-width: 0;
+        height: 28px;
+        padding: 0 6px;
+        border: 1px solid var(--dsw-alias-border-l2);
+        border-radius: 7px;
+        background: var(--dsw-alias-bg-base);
+        color: var(--dsw-alias-label-primary);
+        font-size: 12px;
+        line-height: 16px;
+      }
+
+      .ca-pop-note {
+        margin-top: 6px;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+
+      .ca-pop-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 10px;
+        padding-top: 8px;
+        border-top: 0.5px solid var(--ca-divider);
+      }
+
+      .ca-pop-link {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--ca-link-text);
+        font-size: 12px;
+        line-height: 18px;
+        text-align: left;
+      }
+
+      .ca-pop-version {
+        flex: none;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11px;
+      }
+
+      .note-line {
+        margin: 0;
+        color: var(--dsw-alias-label-secondary);
+        font-size: 11.5px;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="preview-page">
+      <div class="preview-head">
+        <h1 class="preview-title">Core Attention · DSH UI 调整效果图</h1>
+        <span class="preview-sub" id="themeLabel">亮色主题 · 设置页 / 底栏胶囊 / 浮层</span>
+      </div>
+
+      <div class="panel" style="margin-bottom: 18px">
+        <div class="panel-label"><strong>分层配色</strong><span id="paletteDesc">Core 墨色锚点 · Work 明亮蓝 · HEAVY/MID 冷色递进</span></div>
+        <div class="tier-swatches ca-root">
+          <span class="tier-swatch"><i class="ca-legend-dot core"></i>Core Memory</span>
+          <span class="tier-swatch"><i class="ca-legend-dot heavy"></i>HEAVY</span>
+          <span class="tier-swatch"><i class="ca-legend-dot mid"></i>MID</span>
+          <span class="tier-swatch"><i class="ca-legend-dot light"></i>LIGHT</span>
+          <span class="tier-swatch"><i class="ca-legend-dot work"></i>Work</span>
+          <span class="tier-swatch"><i class="ca-legend-dot is-other" style="display:inline-block;width:12px;height:12px;border-radius:3px;background:var(--ca-tier-other)"></i>other</span>
+        </div>
+      </div>
+
+      <div class="preview-grid">
+        <div class="preview-col">
+          <div class="panel">
+            <div class="panel-label"><strong>设置页 · 窗口预算预览</strong><span>分层色统一到预算条与图例</span></div>
+            <div class="ca-root">
+              <div class="ca-window-preview">
+                <div class="ca-window-preview-head">
+                  <span class="ca-window-preview-title">窗口分配预览</span>
+                  <span class="ca-window-preview-cap ca-tabular">总上限 172K · 172,032 tokens</span>
+                </div>
+                <div class="ca-window-bar">
+                  <span class="ca-window-seg core" style="width: 9.3%"></span>
+                  <span class="ca-window-seg heavy" style="width: 18.6%"></span>
+                  <span class="ca-window-seg mid" style="width: 9.3%"></span>
+                  <span class="ca-window-seg work" style="width: 61.6%"></span>
+                </div>
+                <div class="ca-window-legend">
+                  <span class="ca-legend-item"><span class="ca-legend-dot core"></span><span>Core Memory 16K</span></span>
+                  <span class="ca-legend-item"><span class="ca-legend-dot heavy"></span><span>HEAVY 32K</span></span>
+                  <span class="ca-legend-item"><span class="ca-legend-dot mid"></span><span>MID 16K</span></span>
+                  <span class="ca-legend-item"><span class="ca-legend-dot work"></span><span>Work 106K</span></span>
+                </div>
+              </div>
+              <div class="ca-section-extra" style="justify-content: space-between">
+                <span class="ca-tag-warn">自定义窗口</span>
+                <button type="button" class="ca-link-btn">恢复预设值</button>
+              </div>
+              <div class="ca-save-bar">
+                <div class="ca-save-status">
+                  <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="2.2" fill="currentColor" /></svg>
+                  <span>有未保存的更改</span>
+                </div>
+                <div class="ca-save-actions">
+                  <button type="button" class="ca-btn ca-btn-ghost">还原</button>
+                  <button type="button" class="ca-btn ca-btn-primary">保存更改</button>
+                </div>
+              </div>
+            </div>
+            <p class="note-line" style="margin-top: 10px">修复点：主按钮白字可见；“恢复预设值”链接为强调色；预算条四层使用统一分层色。</p>
+          </div>
+
+          <div class="panel">
+            <div class="panel-label"><strong>底栏胶囊 · 新字号（24px / 11.5px）</strong><span>与宿主底栏（11px 次灰）对齐</span></div>
+            <div class="dock-wrap">
+              <div class="host-composer">
+                <div class="host-input">发消息或创建任务，/ 调用指令，@ 文件或对话</div>
+                <div class="host-dock">
+                  <span class="host-dock-meta">2 轮 2 步 · 203 tok/s</span>
+                  <span class="host-dock-meta">31.4K tok · 缓存命中 50%</span>
+                  <span class="ca-pill-root">
+                    <button type="button" class="ca-status-pill">
+                      <span class="ca-pill-minibar">
+                        <span class="ca-pill-seg is-core" style="width: 1%"></span>
+                        <span class="ca-pill-seg is-light" style="width: 0.1%"></span>
+                        <span class="ca-pill-seg is-work" style="width: 2.1%"></span>
+                      </span>
+                      <span class="ca-pill-values ca-tabular">
+                        <span class="ca-pill-number">7K / 245K</span>
+                        <span class="ca-pill-sep">·</span>
+                        <span class="ca-pill-rate">49.7%</span>
+                      </span>
+                    </button>
+                  </span>
+                  <span class="host-dock-meta">
+                    <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.2" fill="none" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2.4 3.2" /></svg>
+                    2%
+                  </span>
+                </div>
+              </div>
+            </div>
+            <p class="note-line" style="margin-top: 10px">改前：28px 高、12.5px 加粗，明显大于右侧宿主 2%。改后：24px 高、11.5px，数值与百分比同档。</p>
+          </div>
+        </div>
+
+        <div class="preview-col">
+          <div class="panel" style="padding: 0; border: 0; background: transparent">
+            <div class="ca-pill-root">
+              <div class="ca-status-popover">
+                <div class="ca-pop-head">
+                  <div class="ca-pop-heading">
+                    <div class="ca-pop-eyebrow">Core Attention</div>
+                    <div class="ca-pop-title-row">
+                      <h2 class="ca-pop-title">当前会话</h2>
+                    </div>
+                  </div>
+                  <button type="button" class="ca-pop-icon-btn" aria-label="关闭浮层">
+                    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="m3.5 3.5 7 7m0-7-7 7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" /></svg>
+                  </button>
+                </div>
+
+                <div class="ca-pop-body">
+                  <div class="ca-pop-usage-head">
+                    <span class="ca-pop-usage-label">窗口用量</span>
+                    <span class="ca-pop-usage-value ca-tabular">7,398 / 245,760 <span class="ca-pop-usage-unit">tokens</span></span>
+                  </div>
+                  <div class="ca-pop-bar">
+                    <span class="ca-pop-seg is-core" style="width: 27%"></span>
+                    <span class="ca-pop-seg is-light" style="width: 3%"></span>
+                    <span class="ca-pop-seg is-work" style="width: 70%"></span>
+                  </div>
+                  <ul class="ca-pop-legend">
+                    <li class="ca-pop-legend-item"><span class="ca-legend-dot is-core"></span><span>Core Memory</span><span class="ca-tabular">2K</span></li>
+                    <li class="ca-pop-legend-item"><span class="ca-legend-dot is-light"></span><span>LIGHT</span><span class="ca-tabular">197</span></li>
+                    <li class="ca-pop-legend-item"><span class="ca-legend-dot is-work"></span><span>Work</span><span class="ca-tabular">5K</span></li>
+                  </ul>
+
+                  <div class="ca-pop-metrics">
+                    <div class="ca-pop-metric">
+                      <span class="ca-pop-metric-label-row">
+                        <span class="ca-pop-metric-label">缓存命中率</span>
+                        <span class="ca-pop-metric-count ca-tabular">2 次请求</span>
+                      </span>
+                      <span class="ca-pop-metric-value ca-tabular">49.7%</span>
+                      <span class="ca-pop-metric-sub ca-tabular">15,488 / 31,174 tokens</span>
+                    </div>
+                    <div class="ca-pop-metric">
+                      <span class="ca-pop-metric-label">本会话压缩</span>
+                      <span class="ca-pop-metric-value">拒绝 3</span>
+                      <span class="ca-pop-metric-sub">主要拒绝原因：under-budget (3)</span>
+                    </div>
+                  </div>
+
+                  <section class="ca-pop-core">
+                    <div class="ca-pop-core-head">
+                      <span>Core Memory 只读预览</span>
+                    </div>
+                    <p class="ca-pop-core-empty">尚未写入 Core Memory</p>
+                  </section>
+                </div>
+
+                <div class="ca-pop-footer-wrap">
+                  <div class="ca-pop-controls">
+                    <button type="button" class="ca-btn ca-btn-secondary ca-btn-sm ca-pop-freeze">暂停压缩</button>
+                    <label class="ca-pop-preset">
+                      <span class="ca-field-label">临时预设</span>
+                      <span class="ca-pop-select-wrap">
+                        <select class="ca-pop-select">
+                          <option>跟随全局（超长）</option>
+                        </select>
+                      </span>
+                    </label>
+                  </div>
+                  <div class="ca-pop-note">临时预设与暂停仅作用于当前会话，不修改全局设置。</div>
+                  <div class="ca-pop-footer">
+                    <button type="button" class="ca-pop-link">
+                      打开 Core Attention 设置
+                      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2h6v6M10 2 5 7M3 5v4h4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                    </button>
+                    <span class="ca-pop-version">v0.2.3</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <p class="note-line" style="margin-top: 10px; padding: 0 2px">改后：标题 14px、用量值 13px、标签/图例/副说明 11.5px；请求次数移到标签行，副说明不再折行；关闭按钮与设置链接恢复次灰/强调色。</p>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const params = new URLSearchParams(location.search)
+      const state = params.get('state')
+      const palette = params.get('palette') || 'graphite'
+      const paletteName =
+        palette === 'calm'
+          ? '原宿主蓝 + 冷灰'
+          : palette === 'warm'
+            ? '暖色梯度（旧提案）'
+            : palette === 'blue'
+              ? '蓝调梯度'
+              : palette === 'graphite'
+                ? '石墨灰 + 蓝 Work'
+                : '蓝灰梯度（推荐）'
+      if (['blue', 'calm', 'warm', 'steel', 'graphite'].includes(palette)) {
+        document.body.classList.add(`palette-${palette}`)
+      }
+      if (state === 'dark') {
+        document.body.setAttribute('data-ds-dark-theme', '')
+      }
+      const themeName = state === 'dark' ? '暗色主题' : '亮色主题'
+      document.getElementById('themeLabel').textContent = `${themeName} · ${paletteName} · 设置页 / 底栏胶囊 / 浮层`
+      document.getElementById('paletteDesc').textContent =
+        palette === 'calm'
+          ? 'Core 墨色锚点 · Work 宿主蓝 · HEAVY/MID 冷灰递进'
+          : palette === 'warm'
+            ? 'Core 墨色锚点 · Work 鲜橙 · HEAVY/MID 暖色递进'
+            : palette === 'graphite'
+              ? 'Core 墨色锚点 · Work 明亮蓝 · HEAVY/MID 中性石墨递进'
+              : 'Core 墨色锚点 · Work 明亮蓝 · HEAVY/MID 蓝灰明度递进'
+    </script>
+  </body>
+</html>
