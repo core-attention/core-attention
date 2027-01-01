@@ -24,7 +24,8 @@ Questions to answer:
 
 <!-- Patterns that should never be used and why -->
 
-(To be filled by the team)
+- High-specificity element + class CSS resets (e.g. `.ca-root button { color: inherit }`) that override later component class colors; use `:where(...)` for zero specificity.
+- Hardcoded all-purpose theme colors for UI chrome; use host `--dsw-*` tokens. Only the tier data palette (`--ca-tier-*`) is a fixed, approved color set with explicit dark overrides.
 
 ---
 
@@ -32,7 +33,8 @@ Questions to answer:
 
 <!-- Patterns that must always be used -->
 
-(To be filled by the team)
+- Add a regression assertion in `packages/adapter-dsh/tests/styles.test.mjs` whenever `CLIENT_CSS` structure changes (form reset specificity, tier tokens/consumers, mount attributes).
+- Keep DSH 0.4 compatibility assumptions visible: dark theme selector is `body[data-ds-dark-theme]`; button foreground token is `--dsw-alias-label-primary-foreground`; host CSS tokens are resolved in `app.asar`.
 
 ---
 
@@ -40,7 +42,8 @@ Questions to answer:
 
 <!-- What level of testing is expected -->
 
-(To be filled by the team)
+- Pure client CSS/structure assertions live in `packages/adapter-dsh/tests/styles.test.mjs` and run under `pnpm --filter @core-attention/dsh test` (requires prior build because tests import `dist/client/*`).
+- Visual changes require a light + dark check (desktop and narrow width) using the built `CLIENT_CSS`; screenshots and harness live under the task's `prototype/` directory.
 
 ---
 
