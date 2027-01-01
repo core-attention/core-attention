@@ -15,12 +15,24 @@
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "59506780b47696e6c9bd9733ee41af45ab419c71",
   "pr_url": null,
   "subtasks": [],
   "children": [],
   "parent": null,
   "relatedFiles": [],
   "notes": "",
-  "meta": {}
+  "meta": {
+    "integration": {
+      "mode": "local",
+      "outcome": "landed",
+      "base_sha": "59506780b47696e6c9bd9733ee41af45ab419c71",
+      "commit": "59506780b47696e6c9bd9733ee41af45ab419c71",
+      "pr_url": null,
+      "verified": true,
+      "last_error": null,
+      "log_ref": ".phronia/.runtime/integration-logs/ci-node20-test-glob-2027-01-01T14-19-44-509Z.log",
+      "updated_at": "2027-01-01T14:19:51.536Z"
+    }
+  }
 }
