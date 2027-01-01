@@ -33,6 +33,15 @@
       "last_error": null,
       "log_ref": ".phronia/.runtime/integration-logs/dsh-ui-fixes-palette-2027-01-01T14-10-17-167Z.log",
       "updated_at": "2027-01-01T14:10:22.452Z"
+    },
+    "spec_sync": {
+      "status": "synced",
+      "commit": "edf7fdd03d68c715fe9ba0b7ae8102e3589a7bc5",
+      "synced_at": "2027-01-01T14:11:05.732Z",
+      "refs": [
+        ".phronia/tasks/01-01-dsh-ui-fixes-palette"
+      ],
+      "mode": "agent"
     }
   }
 }
