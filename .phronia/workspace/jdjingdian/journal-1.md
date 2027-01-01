@@ -29,3 +29,36 @@ Implemented the DSH settings page (three tabs, simple/advanced modes), runtime c
 ### Status
 
 [OK] **Completed**
+
+
+## Session 2: DSH 设置页与运行态胶囊 UI 修复及石墨灰/蓝 Work 配色
+<!-- phronia-session: v=2 fp=163618cb8e471900 -->
+
+**Date**: 2027-01-01
+**Task**: DSH 设置页与运行态胶囊 UI 修复及石墨灰/蓝 Work 配色
+**Branch**: `main`
+
+### Summary
+
+修复保存按钮黑底黑字（CSS 重置特异性）、收紧胶囊与浮层字号、重做 Core/HEAVY/MID/LIGHT/Work 分层配色并统一 --ca-tier-* 变量，补充样式回归测试与亮/暗截图验证。
+
+### Main Changes
+
+- styles.ts 表单重置改用 :where() 零特异性，恢复主按钮/链接/浮层控件颜色；开关滑块居中；补齐 --ca-success-text
+- 胶囊改为 24px/11.5px，浮层收紧至 340px 与 11-14px 字号档位，缓存请求数移至标签行
+- 分层色统一为 --ca-tier-*：墨色 Core、石墨灰 HEAVY/MID/LIGHT、亮蓝 Work，亮/暗双主题
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8a5fba8` | fix(dsh): restore button colors and refine settings/pill UI |
+
+### Testing
+
+- [OK] pnpm build && pnpm test（全仓；adapter-dsh 61 tests 通过）
+- [OK] typecheck:client 通过；实样式壳亮/暗与 390px 截图检查无溢出
+
+### Status
+
+[OK] **Completed**

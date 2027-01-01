@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 1
-- **Last Active**: 2026-12-31
+- **Total Sessions**: 2
+- **Last Active**: 2027-01-01
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~31 | Active |
+| `journal-1.md` | ~64 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 2 | 2027-01-01 | DSH 设置页与运行态胶囊 UI 修复及石墨灰/蓝 Work 配色 | `8a5fba8` | `main` |
 | 1 | 2026-12-31 | DSH 设置中心、运行态浮窗与调试日志 | `1546d4d`, `32d50d4`, `d9e9878` | `main` |
 <!-- @@@/auto:session-history -->
 
