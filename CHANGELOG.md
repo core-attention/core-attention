@@ -2,6 +2,14 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.2.4] - 2027-01-01
+
+### DSH Settings & Status Pill UI Fixes
+- Fixed the settings page primary save button rendering as a solid black pill with invisible text: the form reset now uses zero-specificity `:where(...)` selectors so `.ca-btn-primary` foreground resolves to the host `--dsw-alias-label-primary-foreground`; this also restores danger buttons, links, and the popover close/retry/settings-link colors.
+- Tightened the runtime status pill to the host composer dock scale (24px tall, 11.5px type, 24×5px minibar) and the popover to a compact 340px layout with an 11 / 11.5 / 12 / 13 / 14px type scale; moved the cache request count to the metric label row so the cache sub-line no longer wraps mid-phrase.
+- Updated the tier palette to graphite memory tiers (`HEAVY`/`MID`/`LIGHT`) plus a single vivid blue `Work` layer via shared `--ca-tier-*` tokens (light and `body[data-ds-dark-theme]` dark values), applied consistently to the settings preview bar, legend dots, pill minibar and popover bars.
+- Fixed the switch thumb's 1px vertical offset, added `--ca-success-text` to the pill scope, added `CLIENT_CSS` regression tests, and refreshed DSH frontend spec notes.
+
 ## [0.2.3] - 2026-12-31
 
 ### DSH 0.4 Runtime Compatibility Fixes
