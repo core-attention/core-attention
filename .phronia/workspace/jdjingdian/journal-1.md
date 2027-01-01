@@ -62,3 +62,34 @@ Implemented the DSH settings page (three tabs, simple/advanced modes), runtime c
 ### Status
 
 [OK] **Completed**
+
+
+## Session 3: 修复 Node 20 下 node --test 引号 glob 导致的 CI 测试发现失败
+<!-- phronia-session: v=2 fp=ef750d0673baba60 -->
+
+**Date**: 2027-01-01
+**Task**: 修复 Node 20 下 node --test 引号 glob 导致的 CI 测试发现失败
+**Branch**: `main`
+
+### Summary
+
+将 6 个 workspace 包的 test 脚本从 node --test "tests/*.test.mjs" 改为裸 node --test，使用 Node 内建测试发现规则，兼容 Node 20/22/24；用 Node 20 实测全部通过。
+
+### Main Changes
+
+- core/runtime/adapter-dsh/cli/retriever-hybrid/conformance 的 package.json test 脚本统一改为 node --test
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5950678` | fix(ci): use node --test auto-discovery for Node 20 compatibility |
+
+### Testing
+
+- [OK] 当前 Node 与 Node 20 下 6 个包测试全部通过（core 110、runtime 37、cli 7、hybrid 11、conformance 5、adapter-dsh 61）
+- [OK] pnpm check（integrate 验证）通过
+
+### Status
+
+[OK] **Completed**
