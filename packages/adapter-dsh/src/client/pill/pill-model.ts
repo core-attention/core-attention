@@ -70,6 +70,8 @@ export interface NormalizedSessionStatus {
 	frozen: boolean
 	overridePreset: string | null
 	effectivePreset: string
+	clampedFrom: string | null
+	modelContextWindow: number | null
 	coreMemory: string
 }
 
@@ -87,7 +89,7 @@ export interface CoreMemoryPreview {
 	lineCount: number
 }
 
-export const TEMP_PRESET_VALUES: readonly string[] = Object.freeze(['tight', 'long', 'ultra'])
+export const TEMP_PRESET_VALUES: readonly string[] = Object.freeze(['tight', 'fusion', 'long', 'ultra'])
 export const KNOWN_PRESETS: readonly string[] = Object.freeze(['tight', 'fusion', 'long', 'ultra'])
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -284,7 +286,11 @@ export function normalizeSessionStatus(
 	const cache = normalizeCache(record.cache)
 	const overrideRaw = trimmedString(record.overridePreset)
 	const overridePreset = overrideRaw === '' ? null : overrideRaw
-	const effectivePreset = trimmedString(record.effectivePreset) || overridePreset || 'fusion'
+	const effectivePreset = trimmedString(record.effectivePreset) || overridePreset || 'ultra'
+	const clampedFromRaw = trimmedString(record.clampedFrom)
+	const clampedFrom = clampedFromRaw === '' ? null : clampedFromRaw
+	const rawContextWindow = finiteNumber(record.modelContextWindow)
+	const modelContextWindow = rawContextWindow !== undefined && rawContextWindow > 0 ? rawContextWindow : null
 	const asOfRaw = finiteNumber(record.asOf)
 	return {
 		sessionId,
@@ -304,6 +310,8 @@ export function normalizeSessionStatus(
 		frozen: booleanOr(record.frozen, false),
 		overridePreset,
 		effectivePreset,
+		clampedFrom,
+		modelContextWindow,
 		coreMemory: typeof record.coreMemory === 'string' ? record.coreMemory : '',
 	}
 }

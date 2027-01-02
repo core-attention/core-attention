@@ -303,6 +303,7 @@ describe('@core-attention/runtime handlePressure semantic boundaries', () => {
 		minViableShadowTokens: 30,
 		mergeFloorTokens: 100000,
 		localFold: false,
+		guards: { retainTailTokens: 0 },
 		recall: { enabled: false },
 		offload: { enabled: false },
 	}

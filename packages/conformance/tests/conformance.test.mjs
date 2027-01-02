@@ -9,6 +9,7 @@ describe('Core Attention harness conformance suite', () => {
 		const orchestrator = new AttentionOrchestrator({
 			config: {
 				window: { coreMemory: 100, heavy: 200, mid: 200, light: 0, work: 500 },
+				guards: { retainTailTokens: 0 },
 				growthFloorTokens: 200,
 				minStepsBetweenTransitions: 1,
 				minViableShadowTokens: 100,
@@ -44,6 +45,7 @@ describe('Core Attention harness conformance suite', () => {
 		const orchestrator = new AttentionOrchestrator({
 			config: {
 				window: { coreMemory: 100, heavy: 200, mid: 200, light: 0, work: 500 },
+				guards: { retainTailTokens: 0 },
 				growthFloorTokens: 200,
 				minStepsBetweenTransitions: 1,
 				minViableShadowTokens: 100,
@@ -147,6 +149,8 @@ describe('Core Attention harness conformance suite', () => {
 		const orchestrator = new AttentionOrchestrator({
 			config: {
 				preset: 'long',
+				window: { light: 0 },
+				guards: { retainTailTokens: 0 },
 				growthFloorTokens: 0,
 				minStepsBetweenTransitions: 0,
 				minViableShadowTokens: 100,
@@ -231,6 +235,7 @@ describe('Core Attention harness conformance suite', () => {
 		const orchestrator = new AttentionOrchestrator({
 			config: {
 				window: { coreMemory: 0, heavy: 0, mid: 100, light: 0, work: 200 },
+				guards: { retainTailTokens: 0 },
 				triggerRatio: 0.9,
 				growthFloorTokens: 0,
 				minStepsBetweenTransitions: 0,
@@ -307,5 +312,203 @@ describe('Core Attention harness conformance suite', () => {
 			host.surface.some((node) => node.seq === 6 && node.text === 'active chapter two work'),
 			'active chapter work remains verbatim on the surface',
 		)
+	})
+
+	it('progressively demotes Work -> LIGHT -> MID -> HEAVY and bounds HEAVY self-merge steady state', async () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: {
+				window: { coreMemory: 0, heavy: 3000, mid: 2000, light: 1200, work: 2000 },
+				guards: { retainTailTokens: 0 },
+				triggerRatio: 0.75,
+				growthFloorTokens: 0,
+				minStepsBetweenTransitions: 0,
+				maxTransitionsPerCall: 1,
+				maxTransitionsPerTurn: 40,
+				minShrinkRatio: 0,
+				minViableShadowTokens: 200,
+				mergeFloorTokens: 300,
+				allowHeavySelfMerge: true,
+				localFold: false,
+				recall: { enabled: false },
+				offload: { enabled: false },
+			},
+		})
+		const host = new MockHarnessHost({ sessionId: 'lod-progressive', origin: 'subagent' })
+		host.summaryShrinkRatio = 0.9
+		host.appendWork('system/message', 'sys', 100)
+		for (let i = 0; i < 10; i += 1) host.appendWork('user/message', `w${i}`, 1000)
+
+		for (let i = 0; i < 20; i += 1) {
+			await orchestrator.handlePressure(host)
+			orchestrator.onTurnIdle(host.sessionId)
+		}
+
+		const lods = host.commits.filter((c) => c.kind === 'transition')
+		assert.ok(
+			lods.some((c) => c.op === 'demote' && c.tier === 'LIGHT'),
+			'Work workers demote into LIGHT first',
+		)
+		assert.ok(
+			lods.some((c) => c.op === 'merge' && c.tier === 'MID'),
+			'LIGHT summaries merge into MID',
+		)
+
+		// Add pressure so the MID summary progresses into HEAVY.
+		for (let round = 0; round < 4; round += 1) {
+			host.appendWork('user/message', `late work ${round}a`, 2500)
+			host.appendWork('user/message', `late work ${round}b`, 2500)
+			for (let i = 0; i < 8; i += 1) {
+				await orchestrator.handlePressure(host)
+				orchestrator.onTurnIdle(host.sessionId)
+			}
+		}
+		const later = host.commits.filter((c) => c.kind === 'transition')
+		assert.ok(
+			later.some((c) => c.op === 'merge' && c.tier === 'HEAVY'),
+			'MID summaries merge into HEAVY',
+		)
+
+		const beforeCount = host.commits.length
+		for (let i = 0; i < 4; i += 1) {
+			await orchestrator.handlePressure(host)
+			orchestrator.onTurnIdle(host.sessionId)
+		}
+		assert.equal(host.commits.length, beforeCount, 'steady state after reaching HEAVY must not keep spinning transitions')
+		assert.ok(host.surface.length <= 6, 'surface node count remains bounded after progressive merging')
+	})
+
+	it('auto-clamps ultra on 128K/64K models and leaves 1M untouched', () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: { recall: { enabled: false }, offload: { enabled: false } },
+		})
+		assert.equal(orchestrator.settings.preset, 'ultra')
+
+		const host128 = new MockHarnessHost({
+			sessionId: 'clamp-128k',
+			origin: 'subagent',
+			modelWindow: { contextWindow: 128000, maxTokens: 16384 },
+		})
+		const snap128 = orchestrator.windowSnapshot(host128)
+		assert.equal(snap128.effectivePreset, 'fusion')
+		assert.equal(snap128.clampedFrom, 'ultra')
+		assert.equal(snap128.cap, 90112)
+		assert.equal(snap128.modelContextWindow, 128000)
+
+		const host64 = new MockHarnessHost({
+			sessionId: 'clamp-64k',
+			origin: 'subagent',
+			modelWindow: { contextWindow: 64000, maxTokens: 8192 },
+		})
+		const snap64 = orchestrator.windowSnapshot(host64)
+		assert.equal(snap64.effectivePreset, 'tight')
+		assert.equal(snap64.clampedFrom, 'ultra')
+		assert.equal(snap64.cap, 45056)
+		assert.equal(snap64.modelContextWindow, 64000)
+
+		const host1m = new MockHarnessHost({
+			sessionId: 'clamp-1m',
+			origin: 'subagent',
+			modelWindow: { contextWindow: 1000000, maxTokens: 32768 },
+		})
+		const snap1m = orchestrator.windowSnapshot(host1m)
+		assert.equal(snap1m.effectivePreset, 'ultra')
+		assert.equal(snap1m.clampedFrom, null)
+		assert.equal(snap1m.cap, 245760)
+		assert.equal(snap1m.modelContextWindow, 1000000)
+
+		const throwingHost = new MockHarnessHost({ sessionId: 'clamp-throw', origin: 'subagent' })
+		throwingHost.shouldRejectModelWindow = true
+		const snapThrow = orchestrator.windowSnapshot(throwingHost)
+		assert.equal(snapThrow.effectivePreset, 'ultra')
+		assert.equal(snapThrow.clampedFrom, null)
+		assert.equal(snapThrow.modelContextWindow, null)
+	})
+
+	it('P0 tryLocalFold enforces shadowed budget and shrink boundary without throwing', () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: {
+				localFold: true,
+				lightLogFraction: 0.5,
+				lightLocalCapTokens: 8192,
+				localShrinkRatio: 0.85,
+				recall: { enabled: false },
+				offload: { enabled: false },
+			},
+		})
+		const logLines = Array.from({ length: 80 }, (_, i) => {
+			if (i % 3 === 0) {
+				return JSON.stringify({ ts: `2026-01-02T12:00:${String(i).padStart(2, '0')}Z`, level: 'info', step: i, status: 'ok', path: 'src/app.ts' })
+			}
+			return JSON.stringify({ ts: `2026-01-02T12:00:${String(i).padStart(2, '0')}Z`, message: 'plain prose detail', n: i })
+		})
+		const text = logLines.join('\n')
+		const folded = orchestrator.tryLocalFold(text, 9408, 'MID', 'anchor', 'fold-boundary')
+		assert.ok(folded, 'log-like span within budget boundary folds locally')
+		assert.ok(folded.tokens <= Math.floor(9408 * 0.85), 'fold respects the hard token budget')
+		assert.ok(folded.tokens <= 8192, 'fold respects lightLocalCapTokens even at larger shadowedTokens')
+		assert.ok(folded.text.includes('== OLDER HISTORY'), 'folded text carries the tier tag')
+		assert.equal(orchestrator.tryLocalFold('', 9408, 'MID'), null, 'empty text returns null')
+		assert.equal(orchestrator.tryLocalFold('plain prose only without log structure', 100, 'MID'), null, 'non-log span falls back to LLM')
+	})
+
+	it('awaits async warm() background hook and remains fail-open when it throws or rejects', async () => {
+		let warmCalls = 0
+		const okOrch = new AttentionOrchestrator({
+			config: { sessionScope: 'all', recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {},
+				async search() {
+					return []
+				},
+				async warm() {
+					warmCalls += 1
+					await Promise.resolve()
+				},
+			}),
+		})
+		const okHost = new MockHarnessHost({ sessionId: 'warm-ok', origin: 'subagent' })
+		okHost.appendWork('user/message', 'warm architecture note', 100)
+		await okOrch.handlePressure(okHost)
+		okOrch.observeStep(okHost)
+		assert.ok(warmCalls >= 1, 'warm() was invoked by observeStep')
+
+		let rejectCalls = 0
+		const rejectOrch = new AttentionOrchestrator({
+			config: { sessionScope: 'all', recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {},
+				async search() {
+					return []
+				},
+				async warm() {
+					rejectCalls += 1
+					throw new Error('embedding warm unavailable')
+				},
+			}),
+		})
+		const rejectHost = new MockHarnessHost({ sessionId: 'warm-reject', origin: 'subagent' })
+		rejectHost.appendWork('user/message', 'warm architecture note', 100)
+		assert.doesNotThrow(() => rejectOrch.observeStep(rejectHost), 'rejecting async warm() must not throw')
+		assert.ok(rejectCalls >= 1)
+		assert.equal(rejectHost.injectedRecalls.length, 0)
+		// Give the rejected promise a microtask turn; an unhandled rejection would fail node:test.
+		await Promise.resolve()
+		await Promise.resolve()
+
+		const syncThrowOrch = new AttentionOrchestrator({
+			config: { sessionScope: 'all', recall: { enabled: true, injectTopK: 2 } },
+			retrieverFactory: () => ({
+				async add() {},
+				async search() {
+					return []
+				},
+				warm() {
+					throw new Error('sync warm failure')
+				},
+			}),
+		})
+		const throwHost = new MockHarnessHost({ sessionId: 'warm-sync', origin: 'subagent' })
+		throwHost.appendWork('user/message', 'warm architecture note', 100)
+		assert.doesNotThrow(() => syncThrowOrch.observeStep(throwHost), 'throwing warm() is caught fail-open')
 	})
 })

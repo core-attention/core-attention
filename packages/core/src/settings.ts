@@ -10,6 +10,9 @@
 import type { GuardPolicy } from './guards.js'
 import { resolvePlan, windowCap } from './pyramid.js'
 import type { WindowPlan } from './pyramid.js'
+import type { ModelWindowInfo } from './protocol.js'
+import { resolveEffectiveWindow } from './window-fit.js'
+import type { EffectiveWindowResolution } from './window-fit.js'
 
 export type BudgetPresetName = 'fusion' | 'tight' | 'long' | 'ultra'
 export type PresetName = BudgetPresetName | 'observe'
@@ -18,7 +21,7 @@ export type DebugLevel = 'summary' | 'verbose'
 export type UpdateChannel = 'latest' | 'beta'
 export type SettingsMode = 'simple' | 'advanced'
 
-export const DEFAULT_PRESET: PresetName = 'fusion'
+export const DEFAULT_PRESET: PresetName = 'ultra'
 
 /** Ordered budget profiles surfaced in settings UI. */
 export const BUDGET_PRESETS: readonly BudgetPresetName[] = Object.freeze([
@@ -49,18 +52,26 @@ export const DEBUG_EVENT_CATEGORIES: readonly string[] = Object.freeze([
 
 export const PRESETS: Readonly<Record<PresetName, Record<string, unknown>>> = Object.freeze({
 	tight: Object.freeze({
-		window: Object.freeze({ coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 }),
+		window: Object.freeze({ coreMemory: 2048, heavy: 4096, mid: 6144, light: 0, work: 32768 }),
+		growthFloorTokens: 4096,
+		guards: Object.freeze({ retainTailTokens: 6144 }),
 	}),
 	fusion: Object.freeze({
-		window: Object.freeze({ coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 }),
+		window: Object.freeze({ coreMemory: 4096, heavy: 8192, mid: 12288, light: 0, work: 65536 }),
+		growthFloorTokens: 8192,
+		guards: Object.freeze({ retainTailTokens: 8192 }),
 	}),
 	long: Object.freeze({
-		window: Object.freeze({ coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 }),
+		window: Object.freeze({ coreMemory: 8192, heavy: 16384, mid: 16384, light: 16384, work: 106496 }),
+		growthFloorTokens: 12288,
+		guards: Object.freeze({ retainTailTokens: 12288 }),
 	}),
 	ultra: Object.freeze({
-		window: Object.freeze({ coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 }),
+		window: Object.freeze({ coreMemory: 8192, heavy: 24576, mid: 24576, light: 24576, work: 163840 }),
+		growthFloorTokens: 16384,
+		guards: Object.freeze({ retainTailTokens: 16384 }),
 	}),
-	// Legacy compatibility alias: `preset: observe` resolves to fusion + observeOnly: true.
+	// Legacy compatibility alias: `preset: observe` resolves to DEFAULT_PRESET + observeOnly: true.
 	observe: Object.freeze({ observeOnly: true }),
 })
 
@@ -207,7 +218,15 @@ export interface ResolvedSettings {
 	budgetReconciled: boolean
 	/** True when explicit config or environment supplied any `window.*` value over the preset profile. */
 	windowOverridden: boolean
+	/** Model-window-aware clamping metadata (always populated by `resolveSettings`). */
+	effectiveWindow: EffectiveWindowResolution
 	warnings: string[]
+}
+
+/** Optional second-argument side-channel accepted by {@link resolveSettings}. */
+export interface ResolveSettingsOptions {
+	/** Active model context window metadata supplied by the host. */
+	modelWindow?: ModelWindowInfo | null
 }
 
 const OFFLOAD_DEFAULTS: Readonly<ResolvedOffloadSettings> = Object.freeze({
@@ -724,6 +743,7 @@ function resolveUi(merged: Record<string, unknown>, warnings: string[]): Resolve
 export function resolveSettings(
 	config: Record<string, unknown> = {},
 	env: Record<string, string | undefined> = process.env,
+	options: ResolveSettingsOptions = {},
 ): ResolvedSettings {
 	const explicit = isPlainObject(config) ? config : {}
 	const parsed = parseEnv(env ?? {})
@@ -739,6 +759,25 @@ export function resolveSettings(
 
 	const plan = resolvePlan(merged)
 	const guards = resolveGuards(merged)
+	const modelWindow =
+		options?.modelWindow ??
+		(isPlainObject(merged.modelWindow) ? (merged.modelWindow as unknown as ModelWindowInfo) : null)
+	const effectiveWindow = resolveEffectiveWindow({
+		plan,
+		guards,
+		preset,
+		modelWindow,
+	})
+	const effectivePlan = effectiveWindow.plan
+	const effectiveGuards = effectiveWindow.guards
+	const explicitGuards = isPlainObject(explicit.guards) ? explicit.guards : {}
+	const envGuards = isPlainObject(parsed.config.guards) ? parsed.config.guards : {}
+	if (
+		(explicitGuards.retainTailTokens === 0 || envGuards.retainTailTokens === 0) &&
+		guards.retainTailTokens === 0
+	) {
+		effectiveGuards.retainTailTokens = 0
+	}
 	const offload = resolveOffload(merged)
 	const recall = resolveRecall(merged)
 	const ledger = resolveLedger(merged)
@@ -757,12 +796,13 @@ export function resolveSettings(
 	const disabledWorkspaces = Array.isArray(merged.disabledWorkspaces)
 		? merged.disabledWorkspaces.filter((entry): entry is string => typeof entry === 'string')
 		: []
-	const budget = resolveBudget(plan, merged)
+	const budget = resolveBudget(effectivePlan, merged)
 	const windowOverridden = hasWindowOverride(explicit) || hasWindowOverride(parsed.config)
-	const cap = windowCap(plan)
-	if (guards.stopLineTokens > 0 && guards.stopLineTokens < cap) {
+	const cap = windowCap(effectivePlan)
+	if (effectiveGuards.stopLineTokens > 0 && effectiveGuards.stopLineTokens < cap) {
+		// stopLineTokens === 0 means "auto" and intentionally emits no warning.
 		warnings.push(
-			`guards.stopLineTokens (${guards.stopLineTokens}) is below the window cap (${cap}); ` +
+			`guards.stopLineTokens (${effectiveGuards.stopLineTokens}) is below the window cap (${cap}); ` +
 				'emergency compaction may pre-empt normal pyramid planning',
 		)
 	}
@@ -771,11 +811,11 @@ export function resolveSettings(
 		preset,
 		observeOnly,
 		plan: {
-			...plan,
-			guards: { ...guards },
+			...effectivePlan,
+			guards: { ...effectiveGuards },
 			offload: { enabled: offload.enabled, thresholdTokens: offload.thresholdTokens },
 		},
-		guards,
+		guards: effectiveGuards,
 		offload,
 		recall,
 		ledger,
@@ -788,6 +828,7 @@ export function resolveSettings(
 		budget,
 		budgetReconciled: budget.maxTokens === budget.headroomTokens,
 		windowOverridden,
+		effectiveWindow,
 		warnings,
 	}
 }

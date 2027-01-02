@@ -527,6 +527,7 @@ describe('@core-attention/runtime async retrievers', () => {
 				minShrinkRatio: 0,
 				minViableShadowTokens: 50,
 				mergeFloorTokens: 100000,
+				guards: { retainTailTokens: 0 },
 				recall: { enabled: false },
 			},
 		})
@@ -575,6 +576,7 @@ describe('@core-attention/runtime async retrievers', () => {
 				maxTransitionsPerCall: 1,
 				minViableShadowTokens: 20,
 				mergeFloorTokens: 100000,
+				guards: { retainTailTokens: 0 },
 				recall: { enabled: false },
 			},
 		})

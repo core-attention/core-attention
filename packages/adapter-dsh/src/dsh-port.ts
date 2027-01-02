@@ -5,7 +5,7 @@
  * @module @core-attention/dsh/dsh-port
  */
 
-import type { HarnessHostPort, SpanCommitRequest, SpanCommitResult } from '@core-attention/core'
+import type { HarnessHostPort, ModelWindowInfo, SpanCommitRequest, SpanCommitResult } from '@core-attention/core'
 import {
 	compactCheckpointSource,
 	toolPairingBalancedAfter,
@@ -29,12 +29,13 @@ export interface CreateDshHostPortOptions {
 	measure: (session: DshSession) => { nodes?: Array<{ seq: number; tokens: number }> }
 	pruneSession?: (session: DshSession) => void
 	commitSpan: (request: SpanCommitRequest, signal?: AbortSignal) => Promise<SpanCommitResult>
+	modelWindow?: () => ModelWindowInfo | null
 	warn?: (message: string, error?: unknown) => void
 }
 
 /** Build a `HarnessHostPort` binding one DSH session to `AttentionOrchestrator`. */
 export function createDshHostPort(options: CreateDshHostPortOptions): HarnessHostPort {
-	const { session, measure, pruneSession, commitSpan, warn } = options
+	const { session, measure, pruneSession, commitSpan, modelWindow, warn } = options
 	const log = new DshSessionLogPort(session)
 	return {
 		sessionId: log.id,
@@ -55,6 +56,7 @@ export function createDshHostPort(options: CreateDshHostPortOptions): HarnessHos
 			)
 		},
 		commitSpan,
+		modelWindow,
 		warn,
 	}
 }

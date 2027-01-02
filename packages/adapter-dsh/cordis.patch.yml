@@ -4,11 +4,12 @@
 # before inserting `@core-attention/dsh`. Users can override any config key in their
 # profile's `cordis.patch.yml` or via `--patch` / `CORE_ATTENTION_*` env vars.
 #
-# Window budgets are driven by `preset` (tight 45K / fusion 90K / long 172K /
-# ultra 245K). Do NOT pin `window.*` or `observeOnly` here: explicit values
-# override the preset and prevent switching profiles in settings. Use the
-# separate `observeOnly` switch for observe-only mode (legacy `preset: observe`
-# maps to it).
+# Window budgets are driven by `preset` (tight 45K / fusion 90K / long 160K /
+# ultra 245K, default). Model-window clamping automatically downgrades on
+# smaller local models (e.g. 128K -> fusion, 64K -> tight). Do NOT pin `window.*`
+# or `observeOnly` here: explicit values override the preset and prevent switching
+# profiles in settings. Use the separate `observeOnly` switch for observe-only
+# mode (legacy `preset: observe` maps to it).
 - id: compaction-basic
   disabled: true
 
@@ -18,11 +19,10 @@
       config:
         auto: true
         localFold: true
-        preset: fusion
+        preset: ultra
         guards:
           minPrefixTokens: 0
-          retainTailTokens: 8192
-          stopLineTokens: 131072
+          stopLineTokens: 0
           protectReasoningPrefix: true
         offload:
           enabled: true

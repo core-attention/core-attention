@@ -34,6 +34,15 @@ function parsePositiveIntEnv(env: Record<string, string | undefined>, key: strin
 	return Number.isFinite(parsed) && parsed >= 1 ? Math.floor(parsed) : undefined
 }
 
+function parseBooleanEnv(env: Record<string, string | undefined>, key: string): boolean | undefined {
+	const raw = env?.[key]
+	if (raw === undefined || raw.trim() === '') return undefined
+	const normalized = raw.trim().toLowerCase()
+	if (normalized === '1' || normalized === 'true' || normalized === 'yes' || normalized === 'on') return true
+	if (normalized === '0' || normalized === 'false' || normalized === 'no' || normalized === 'off') return false
+	return undefined
+}
+
 export function buildRetrieverFactory(
 	settings: ResolvedSettings,
 	env: Record<string, string | undefined>,
@@ -53,6 +62,8 @@ export function buildRetrieverFactory(
 	const batchSize = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_BATCH_SIZE')
 	const maxBatchChars = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_MAX_BATCH_CHARS')
 	const maxInputChars = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_MAX_INPUT_CHARS')
+	const maxEmbeddingChars = parsePositiveIntEnv(env, 'CORE_ATTENTION_EMBEDDING_MAX_EMBEDDING_CHARS')
+	const distill = parseBooleanEnv(env, 'CORE_ATTENTION_EMBEDDING_DISTILL')
 
 	return {
 		retrieverFactory: createHybridRetrieverFactory({
@@ -61,6 +72,8 @@ export function buildRetrieverFactory(
 			...(batchSize !== undefined ? { batchSize } : {}),
 			...(maxBatchChars !== undefined ? { maxBatchChars } : {}),
 			...(maxInputChars !== undefined ? { maxInputChars } : {}),
+			...(maxEmbeddingChars !== undefined ? { maxEmbeddingChars } : {}),
+			...(distill !== undefined ? { distill } : {}),
 			onWarn,
 			...(onDebug !== undefined ? { onDebug } : {}),
 		}),

@@ -135,8 +135,20 @@ export interface Retriever {
 		query: string,
 		topK?: number,
 	): Map<string, number> | RetrieverMatch[] | Promise<Map<string, number> | RetrieverMatch[]>
+	/** Optional non-blocking background pre-indexing hook. */
+	warm?(): void | Promise<void>
 	/** Optional lifecycle hook called when a session is disposed. */
 	dispose?(): void
+}
+
+/** Active model context-window metadata supplied by the host harness. */
+export interface ModelWindowInfo {
+	/** Provider/model total context window in tokens (e.g. 65536, 128000, 1000000). */
+	contextWindow: number
+	/** Configured or model max output tokens (optional). */
+	maxTokens?: number
+	/** Optional fixed prompt overhead outside accounted surface (system/tool schemas). */
+	fixedOverheadTokens?: number
 }
 
 /** Factory producing one isolated {@link Retriever} instance per session. */
@@ -195,6 +207,8 @@ export interface HarnessHostPort {
 	commitSpan(request: SpanCommitRequest, signal?: AbortSignal): Promise<SpanCommitResult>
 	/** Emit a non-fatal diagnostic warning through the host logger. */
 	warn?(message: string, error?: unknown): void
+	/** Optional host callback returning active model window metadata. */
+	modelWindow?(): ModelWindowInfo | null
 }
 
 /** Per-tier accounting bucket exposed in `window_status`. */
@@ -218,6 +232,12 @@ export interface WindowSnapshot {
 	}
 	declined: Record<string, number>
 	saturated: boolean
+	/** Effective budget preset after any model-window clamping. */
+	effectivePreset?: string
+	/** Preset that was clamped down to fit the model window, or null when unclamped. */
+	clampedFrom?: string | null
+	/** Active model context window in tokens, or null when unknown. */
+	modelContextWindow?: number | null
 	cache?: {
 		requests: number
 		inputTokens: number

@@ -5,7 +5,7 @@
  * @module @core-attention/retriever-hybrid/hybrid
  */
 
-import { BM25Index, resolveEmbeddingApiKey } from '@core-attention/core'
+import { BM25Index, distillForEmbedding, resolveEmbeddingApiKey } from '@core-attention/core'
 import type { ResolvedEmbeddingSettings, Retriever, RetrieverFactory, RetrieverMatch } from '@core-attention/core'
 
 import { DEFAULT_MAX_INPUT_CHARS, DEFAULT_TIMEOUT_MS, OpenAIEmbeddingClient } from './client.js'
@@ -18,6 +18,8 @@ const DEFAULT_BATCH_SIZE = 8
 const DEFAULT_MAX_BATCH_CHARS = 24000
 const DEFAULT_MAX_CONSECUTIVE_FAILURES = 2
 const DEFAULT_COOLDOWN_MS = 30000
+/** Default distilled per-document character budget for the embedding leg. */
+export const DEFAULT_MAX_EMBEDDING_CHARS = 3072
 
 /** Cosine similarity of two L2-normalized vectors; 0 on length mismatch. */
 export function dotProduct(a: Float32Array, b: Float32Array): number {
@@ -113,6 +115,17 @@ export interface HybridRetrieverOptions {
 	cooldownMs?: number
 	/** Per-input character clip sent to the embedding server. Defaults to 16000. */
 	maxInputChars?: number
+	/**
+	 * Distilled per-document character budget for the embedding leg. Defaults to
+	 * `DEFAULT_MAX_EMBEDDING_CHARS` (3072); clamped to `<= maxInputChars`.
+	 */
+	maxEmbeddingChars?: number
+	/**
+	 * Distill oversized documents with `distillForEmbedding()` before embedding
+	 * (keeps headers, tail, and rare diagnostic/prose lines within `maxEmbeddingChars`).
+	 * Defaults to `true`. BM25 always indexes the full raw text.
+	 */
+	distill?: boolean
 	/** Injectable embedding client (bypasses HTTP construction). */
 	client?: HybridEmbeddingClient
 	/** Injectable clock for deterministic cooldown behavior. Defaults to `Date.now`. */
@@ -159,11 +172,14 @@ export class HybridRetriever implements Retriever {
 	private readonly bm25 = new BM25Index()
 	private readonly pending = new Map<string, string>()
 	private readonly vectors = new Map<string, Float32Array>()
+	private readonly embeddingTexts = new Map<string, string>()
 	private readonly abortController = new AbortController()
 	private readonly client: HybridEmbeddingClient | undefined
 	private readonly batchSize: number
 	private readonly maxBatchChars: number
 	private readonly maxInputChars: number
+	private readonly maxEmbeddingChars: number
+	private readonly distill: boolean
 	private readonly maxConsecutiveFailures: number
 	private readonly cooldownMs: number
 	private readonly vectorWeight: number
@@ -180,6 +196,9 @@ export class HybridRetriever implements Retriever {
 		const embedding = options.embedding ?? { baseURL: '', model: '' }
 		this.batchSize = positiveInt(options.batchSize, DEFAULT_BATCH_SIZE)
 		this.maxInputChars = positiveInt(options.maxInputChars, DEFAULT_MAX_INPUT_CHARS)
+		const requestedMaxEmbeddingChars = positiveInt(options.maxEmbeddingChars, DEFAULT_MAX_EMBEDDING_CHARS)
+		this.maxEmbeddingChars = Math.min(requestedMaxEmbeddingChars, this.maxInputChars)
+		this.distill = options.distill !== false
 		this.maxBatchChars = positiveInt(options.maxBatchChars, DEFAULT_MAX_BATCH_CHARS)
 		this.maxConsecutiveFailures = positiveInt(options.maxConsecutiveFailures, DEFAULT_MAX_CONSECUTIVE_FAILURES)
 		this.cooldownMs =
@@ -228,11 +247,16 @@ export class HybridRetriever implements Retriever {
 		}
 	}
 
-	/** Index a document. BM25 is updated immediately; embedding is queued lazily. */
+	/** Index a document. BM25 holds the exact raw text; embedding input is distilled lazily. */
 	add(id: string, text: string): void {
 		this.bm25.add(id, text)
 		this.pending.set(id, text)
+		this.embeddingTexts.delete(id)
 		this.vectors.delete(id)
+	}
+
+	private embeddingInput(text: string): string {
+		return this.distill ? distillForEmbedding(text, this.maxEmbeddingChars) : text
 	}
 
 	/** Current number of documents awaiting embedding. */
@@ -295,26 +319,32 @@ export class HybridRetriever implements Retriever {
 
 	private async drainPendingOnce(signal: AbortSignal): Promise<void> {
 		if (this.pending.size === 0 || this.client === undefined) return
-		// Sort by clipped length so short chat turns pack tightly together while
-		// long tool outputs never incur sequence-padding blowup from mixed batches.
+		// Sort by embedding-input length so short chat turns pack tightly together
+		// while long tool outputs never incur sequence-padding blowup from mixed
+		// batches. Each document is distilled once on its first embed attempt.
+		for (const [id, raw] of this.pending) {
+			if (!this.embeddingTexts.has(id)) this.embeddingTexts.set(id, this.embeddingInput(raw))
+		}
 		const entries = [...this.pending.entries()].sort(
-			(a, b) => Math.min(a[1].length, this.maxInputChars) - Math.min(b[1].length, this.maxInputChars),
+			(a, b) =>
+				(this.embeddingTexts.get(a[0]) ?? a[1]).length - (this.embeddingTexts.get(b[0]) ?? b[1]).length,
 		)
 		let offset = 0
 		while (offset < entries.length) {
-			const chunk: Array<[string, string]> = []
+			const chunk: Array<[string, string, string]> = []
 			let maxDocChars = 0
 			while (offset < entries.length && chunk.length < this.batchSize) {
-				const entry = entries[offset]
-				const docChars = Math.min(entry[1].length, this.maxInputChars)
+				const [id, raw] = entries[offset]
+				const prepared = this.embeddingTexts.get(id) ?? this.embeddingInput(raw)
+				const docChars = prepared.length
 				const nextMax = Math.max(maxDocChars, docChars)
 				const paddedChars = (chunk.length + 1) * nextMax
 				if (chunk.length > 0 && paddedChars > this.maxBatchChars) break
-				chunk.push(entry)
+				chunk.push([id, raw, prepared])
 				maxDocChars = nextMax
 				offset += 1
 			}
-			const texts = chunk.map(([, text]) => text)
+			const texts = chunk.map(([, , prepared]) => prepared)
 			const startedAt = Date.now()
 			let vectors: Float32Array[]
 			try {
@@ -360,6 +390,7 @@ export class HybridRetriever implements Retriever {
 				// Skip overwrites: only clear and store when the text is unchanged.
 				if (this.pending.get(id) !== originalText) continue
 				this.pending.delete(id)
+				this.embeddingTexts.delete(id)
 				this.vectors.set(id, vectors[i])
 			}
 		}
@@ -386,10 +417,33 @@ export class HybridRetriever implements Retriever {
 		}
 	}
 
+	/**
+	 * Background pre-embedding hook. Fire-and-forget by the runtime: shares the
+	 * same single-flight flush as `search()`, respects the abort signal and
+	 * circuit-breaker cooldown, records failures, and never rejects.
+	 */
+	async warm(): Promise<void> {
+		if (this.abortController.signal.aborted) return
+		if (this.client === undefined || this.pending.size === 0) return
+		if (this.now() < this.cooldownUntil) return
+		try {
+			await this.flushPending(this.abortController.signal)
+		} catch (error) {
+			if (this.abortController.signal.aborted) return
+			this.recordFailure(error)
+		}
+	}
+
 	async search(query: string, topK = 8): Promise<RetrieverMatch[]> {
 		const limit = Number.isFinite(topK) ? Math.max(0, Math.floor(topK)) : 0
 		const bm25Map = this.bm25.search(query)
-		const bm25Ranks = [...bm25Map.entries()].sort((a, b) => b[1] - a[1]).map(([id]) => id)
+		const bm25Sorted = [...bm25Map.entries()].sort((a, b) => b[1] - a[1])
+		// Drop low-SNR partial-token tail noise (e.g. shared prefix "trc" matching
+		// every shard at 4% of the exact hit's score) so RRF rank flattening cannot
+		// let a weak partial match outrank a dominant exact BM25 hit.
+		const topBm25 = bm25Sorted[0]?.[1] ?? 0
+		const bm25Floor = topBm25 > 0 ? topBm25 * 0.25 : 0
+		const bm25Ranks = bm25Sorted.filter(([, score]) => score >= bm25Floor).map(([id]) => id)
 
 		if (this.abortController.signal.aborted) return this.bm25Fallback(query, limit)
 		if (this.client === undefined || this.now() < this.cooldownUntil) {
@@ -451,6 +505,7 @@ export class HybridRetriever implements Retriever {
 	dispose(): void {
 		this.abortController.abort()
 		this.pending.clear()
+		this.embeddingTexts.clear()
 		this.vectors.clear()
 	}
 }

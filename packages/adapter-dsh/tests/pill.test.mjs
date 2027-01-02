@@ -190,6 +190,8 @@ test('normalizeSessionStatus produces a complete view and handles unavailable/in
 		frozen: true,
 		overridePreset: 'long',
 		effectivePreset: 'long',
+		clampedFrom: 'ultra',
+		modelContextWindow: 128000,
 		coreMemory: '- fact one\n- fact two',
 	}
 	const view = normalizeSessionStatus(fixture, 'fallback')
@@ -203,6 +205,8 @@ test('normalizeSessionStatus produces a complete view and handles unavailable/in
 	assert.equal(view.saturated, false)
 	assert.equal(view.overridePreset, 'long')
 	assert.equal(view.effectivePreset, 'long')
+	assert.equal(view.clampedFrom, 'ultra')
+	assert.equal(view.modelContextWindow, 128000)
 	assert.equal(view.coreMemory, '- fact one\n- fact two')
 	assert.equal(view.segments.length, 5)
 	assert.equal(segmentsTotal(view.segments), 54120)
@@ -218,7 +222,9 @@ test('normalizeSessionStatus produces a complete view and handles unavailable/in
 	assert.deepEqual(unavailable.segments, [])
 	assert.equal(unavailable.frozen, false)
 	assert.equal(unavailable.overridePreset, null)
-	assert.equal(unavailable.effectivePreset, 'fusion')
+	assert.equal(unavailable.effectivePreset, 'ultra')
+	assert.equal(unavailable.clampedFrom, null)
+	assert.equal(unavailable.modelContextWindow, null)
 	assert.equal(unavailable.coreMemory, '')
 
 	const invalid = normalizeSessionStatus(
@@ -272,14 +278,14 @@ test('derivePillState prioritizes unavailable, frozen, over-budget, error and lo
 })
 
 test('temporary preset helpers validate allowed values and fall back to follow-global', () => {
-	assert.deepEqual(TEMP_PRESET_VALUES, ['tight', 'long', 'ultra'])
+	assert.deepEqual(TEMP_PRESET_VALUES, ['tight', 'fusion', 'long', 'ultra'])
 	assert.equal(isTempPresetValue('tight'), true)
-	assert.equal(isTempPresetValue('fusion'), false)
+	assert.equal(isTempPresetValue('fusion'), true)
 	assert.equal(isTempPresetValue('observe'), false)
 	assert.equal(isTempPresetValue(null), false)
 	assert.equal(tempPresetSelectValue({ overridePreset: 'tight' }), 'tight')
 	assert.equal(tempPresetSelectValue({ overridePreset: 'ultra' }), 'ultra')
-	assert.equal(tempPresetSelectValue({ overridePreset: 'fusion' }), '')
+	assert.equal(tempPresetSelectValue({ overridePreset: 'fusion' }), 'fusion')
 	assert.equal(tempPresetSelectValue({ overridePreset: 'observe' }), '')
 	assert.equal(tempPresetSelectValue({ overridePreset: null }), '')
 	assert.equal(tempPresetSelectValue(null), '')

@@ -6,10 +6,21 @@ Progressive-forgetting attention budget management for AI agent harnesses.
 
 Core Attention treats an agent's context window as a **workbench, not an archive**:
 
-- **Bounded LOD pyramid in the window** (`HEAVY` → `MID` → `LIGHT` → verbatim `work`) with oldest-first LSM merges to preserve provider prefix caches.
-- **Lossless verbatim archive in the session log** — forgetting is a downgrade, never destruction, backed by BM25 × salience recall (`search_history` / `read_history`) and signature-gated Channel-1 auto-injection.
+- **Bounded LOD pyramid in the window** (`HEAVY` → `MID` → `LIGHT` → verbatim `work`) with oldest-first LSM merges to preserve provider prefix caches and auto-clamping to smaller local model windows (`ultra` on 1M, `fusion` on 128K, `tight` on 64K).
+- **Lossless verbatim archive in the session log** — forgetting is a downgrade, never destruction, backed by BM25 × salience recall (`search_history` / `read_history`), optional distilled hybrid embeddings via RRF, and signature-gated Channel-1 auto-injection.
 - **Deterministic convergence & safety guards** — hysteresis growth floor, saturation/fruitless gates, per-turn budgets, hard prefix/tail guards, ingress tool-output offloading, and trust-boundary framing.
 - **Task-plan-aware semantic compaction** — `update_task_plan` records a goal → chapters → subtasks plan; under token pressure compaction stays oldest-first and prefers a completed whole chapter (or completed subtask) as one labeled unit with its outcome, keeps the active subtask verbatim unless urgent, and falls back to ordinary pressure compaction when no plan is present.
+
+## Budget Presets
+
+`preset: ultra` is the default: it fits modern 512K–1M+ cloud models and **automatically downgrades** (clamps) on smaller local models — `ultra → fusion` on 128K and `ultra → tight` on 64K — using the provider's reported model context window (DSH 0.4 `requestContext()`, fallback to `ctx.llm.resolveModelInfo`) plus a dynamic stop line and per-preset tail retention.
+
+| Preset | Total cap | Core Memory | HEAVY | MID | LIGHT | Work | Target models |
+|---|---|---:|---:|---:|---:|---:|---|
+| `tight` | 45,056 | 2,048 | 4,096 | 6,144 | 0 | 32,768 | Local 64K small windows |
+| `fusion` | 90,112 | 4,096 | 8,192 | 12,288 | 0 | 65,536 | 128K balanced tier |
+| `long` | 163,840 | 8,192 | 16,384 | 16,384 | 16,384 | 106,496 | 200K–256K three-tier progressive forgetting |
+| `ultra` (default) | 245,760 | 8,192 | 24,576 | 24,576 | 24,576 | 163,840 | 512K–1M+ sustained evolution |
 
 ## Monorepo Architecture
 
@@ -81,7 +92,7 @@ See [`docs/architecture.md`](./docs/architecture.md) for layering rules, SPI con
 
 ### Optional Hybrid Recall (BM25 + Embeddings)
 
-`search_history` uses pure BM25 by default — no configuration or network access is required. To optionally add semantic recall, enable `recall.embedding` in your profile's `cordis.patch.yml` (or via `CORE_ATTENTION_EMBEDDING_*` env vars). Any OpenAI-compatible `/v1/embeddings` endpoint works and failures fall back to BM25 transparently:
+`search_history` uses pure BM25 by default — no configuration or network access is required. To optionally add semantic recall, enable `recall.embedding` in your profile's `cordis.patch.yml` (or via `CORE_ATTENTION_EMBEDDING_*` env vars). Any OpenAI-compatible `/v1/embeddings` endpoint works and failures fall back to BM25 transparently. Oversized documents are distilled before embedding (`CORE_ATTENTION_EMBEDDING_DISTILL=true` by default, `CORE_ATTENTION_EMBEDDING_MAX_EMBEDDING_CHARS` tunes the per-document character budget); background warm-up is fire-and-forget and fail-open:
 
 ```yaml
 # Local keyless server (Ollama / llama.cpp / Lemonade)

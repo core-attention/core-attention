@@ -19,44 +19,54 @@ import {
 	PRESETS,
 	parseEnv,
 	resolveBudget,
+	resolveEffectiveWindow,
 	resolveEmbeddingApiKey,
 	resolveSettings,
 } from '../dist/index.js'
 
-const DEFAULT_CAP = 90112 // fusion: 8192 + 8192 + 8192 + 0 + 65536
-const TIGHT_CAP = 45056 // tight: 4096 + 4096 + 4096 + 0 + 32768
-const LONG_CAP = 172032 // long: 16384 + 32768 + 16384 + 0 + 106496
-const ULTRA_CAP = 245760 // ultra: 32768 + 32768 + 16384 + 0 + 163840
+const ULTRA_CAP = 245760 // ultra: 8192 + 24576 + 24576 + 24576 + 163840
+const DEFAULT_CAP = ULTRA_CAP
+const TIGHT_CAP = 45056 // tight: 2048 + 4096 + 6144 + 0 + 32768
+const FUSION_CAP = 90112 // fusion: 4096 + 8192 + 12288 + 0 + 65536
+const LONG_CAP = 163840 // long: 8192 + 16384 + 16384 + 16384 + 106496
 
 const EXPECTED_PRESET_WINDOWS = {
-	tight: { coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 },
-	fusion: { coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 },
-	long: { coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 },
-	ultra: { coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 },
+	tight: { coreMemory: 2048, heavy: 4096, mid: 6144, light: 0, work: 32768 },
+	fusion: { coreMemory: 4096, heavy: 8192, mid: 12288, light: 0, work: 65536 },
+	long: { coreMemory: 8192, heavy: 16384, mid: 16384, light: 16384, work: 106496 },
+	ultra: { coreMemory: 8192, heavy: 24576, mid: 24576, light: 24576, work: 163840 },
+}
+
+const EXPECTED_PRESET_FLOORS = {
+	tight: { growthFloorTokens: 4096, retainTailTokens: 6144 },
+	fusion: { growthFloorTokens: 8192, retainTailTokens: 8192 },
+	long: { growthFloorTokens: 12288, retainTailTokens: 12288 },
+	ultra: { growthFloorTokens: 16384, retainTailTokens: 16384 },
 }
 
 // ------------------------------------------------------------------ defaults
 
-test('defaults reproduce the shipped plugin behavior', () => {
+test('defaults resolve to the ultra profile with progressive 3-tier LOD and preset guard floors', () => {
 	const settings = resolveSettings({}, {})
-	const expectedPlan = resolvePlan({ window: EXPECTED_PRESET_WINDOWS.fusion })
+	const expectedPlan = resolvePlan({ window: EXPECTED_PRESET_WINDOWS.ultra })
 
-	assert.equal(settings.preset, 'fusion')
+	assert.equal(settings.preset, 'ultra')
 	assert.equal(settings.observeOnly, false)
 	assert.equal(settings.windowOverridden, false)
-	for (const [key, value] of Object.entries(expectedPlan)) {
-		assert.equal(settings.plan[key], value, `plan.${key} matches the fusion profile`)
+	for (const key of ['coreMemory', 'heavy', 'mid', 'light', 'work', 'triggerRatio', 'maxTransitionsPerCall', 'minStepsBetweenTransitions', 'maxTransitionsPerTurn', 'minShrinkRatio', 'auto', 'localFold', 'lightLogFraction', 'lightLocalCapTokens', 'localShrinkRatio', 'minViableShadowTokens', 'mergeFloorTokens', 'allowHeavySelfMerge']) {
+		assert.equal(settings.plan[key], expectedPlan[key], `plan.${key} matches the ultra plan`)
 	}
+	assert.equal(settings.plan.growthFloorTokens, 16384)
 	assert.deepEqual(settings.plan.guards, {
 		minPrefixTokens: 0,
-		retainTailTokens: 0,
+		retainTailTokens: 16384,
 		stopLineTokens: 0,
 		protectReasoningPrefix: true,
 	})
 	assert.deepEqual(settings.plan.offload, { enabled: false, thresholdTokens: 12000 })
 	assert.deepEqual(settings.guards, {
 		minPrefixTokens: 0,
-		retainTailTokens: 0,
+		retainTailTokens: 16384,
 		stopLineTokens: 0,
 		protectReasoningPrefix: true,
 	})
@@ -112,7 +122,7 @@ test('defaults reproduce the shipped plugin behavior', () => {
 })
 
 test('exported constants are frozen and named as documented', () => {
-	assert.equal(DEFAULT_PRESET, 'fusion')
+	assert.equal(DEFAULT_PRESET, 'ultra')
 	assert.deepEqual(BUDGET_PRESETS, ['tight', 'fusion', 'long', 'ultra'])
 	assert.deepEqual(DEFAULT_DEBUG_EVENTS, [
 		'window',
@@ -129,7 +139,12 @@ test('exported constants are frozen and named as documented', () => {
 	for (const name of ['tight', 'fusion', 'long', 'ultra']) {
 		assert.ok(Object.isFrozen(PRESETS[name]), `${name} preset is frozen`)
 		assert.ok(Object.isFrozen(PRESETS[name].window), `${name} preset window is frozen`)
-		assert.deepEqual(PRESETS[name], { window: EXPECTED_PRESET_WINDOWS[name] })
+		assert.ok(Object.isFrozen(PRESETS[name].guards), `${name} preset guards are frozen`)
+		assert.deepEqual(PRESETS[name], {
+			window: EXPECTED_PRESET_WINDOWS[name],
+			growthFloorTokens: EXPECTED_PRESET_FLOORS[name].growthFloorTokens,
+			guards: { retainTailTokens: EXPECTED_PRESET_FLOORS[name].retainTailTokens },
+		})
 	}
 	assert.ok(Object.isFrozen(PRESETS.observe))
 	assert.deepEqual(PRESETS.observe, { observeOnly: true })
@@ -170,7 +185,7 @@ test('explicit config wins over environment', () => {
 
 test('environment wins over preset', () => {
 	const observe = resolveSettings({ preset: 'observe' }, { CORE_ATTENTION_OBSERVE_ONLY: 'false' })
-	assert.equal(observe.preset, 'fusion')
+	assert.equal(observe.preset, 'ultra')
 	assert.equal(observe.observeOnly, false)
 
 	const tight = resolveSettings({ preset: 'tight' }, { CORE_ATTENTION_WORK: '80000' })
@@ -181,15 +196,15 @@ test('environment wins over preset', () => {
 	assert.equal(chosen.observeOnly, false)
 })
 
-test('preset observe sets observeOnly and normalizes to fusion; explicit false still wins', () => {
+test('preset observe sets observeOnly and normalizes to ultra; explicit false still wins', () => {
 	const legacy = resolveSettings({ preset: 'observe' }, {})
-	assert.equal(legacy.preset, 'fusion')
+	assert.equal(legacy.preset, 'ultra')
 	assert.equal(legacy.observeOnly, true)
 	assert.equal(windowCap(legacy.plan), DEFAULT_CAP)
 	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, {}).observeOnly, false)
 	assert.equal(resolveSettings({ preset: 'observe', observeOnly: false }, { CORE_ATTENTION_OBSERVE_ONLY: 'true' }).observeOnly, false)
 	const fromEnv = resolveSettings({}, { CORE_ATTENTION_PRESET: 'observe' })
-	assert.equal(fromEnv.preset, 'fusion')
+	assert.equal(fromEnv.preset, 'ultra')
 	assert.equal(fromEnv.observeOnly, true)
 })
 
@@ -197,10 +212,12 @@ test('preset tight is a full 45K profile', () => {
 	const settings = resolveSettings({ preset: 'tight' }, {})
 	assert.equal(settings.preset, 'tight')
 	assert.equal(settings.plan.work, 32768)
-	assert.equal(settings.plan.mid, 4096)
+	assert.equal(settings.plan.mid, 6144)
 	assert.equal(settings.plan.heavy, 4096)
-	assert.equal(settings.plan.coreMemory, 4096)
+	assert.equal(settings.plan.coreMemory, 2048)
 	assert.equal(settings.plan.light, 0)
+	assert.equal(settings.plan.growthFloorTokens, 4096)
+	assert.equal(settings.guards.retainTailTokens, 6144)
 	assert.equal(windowCap(settings.plan), TIGHT_CAP)
 	assert.equal(settings.budget.maxTokens, TIGHT_CAP)
 	assert.equal(settings.budget.headroomTokens, TIGHT_CAP)
@@ -208,10 +225,10 @@ test('preset tight is a full 45K profile', () => {
 	assert.equal(settings.windowOverridden, false)
 })
 
-test('all four budget presets carry complete window profiles and caps', () => {
+test('all four budget presets carry complete window profiles, caps, and guard floors', () => {
 	const cases = [
 		['tight', TIGHT_CAP],
-		['fusion', DEFAULT_CAP],
+		['fusion', FUSION_CAP],
 		['long', LONG_CAP],
 		['ultra', ULTRA_CAP],
 	]
@@ -229,11 +246,36 @@ test('all four budget presets carry complete window profiles and caps', () => {
 			EXPECTED_PRESET_WINDOWS[preset],
 			`${preset} window profile`,
 		)
+		assert.equal(settings.plan.growthFloorTokens, EXPECTED_PRESET_FLOORS[preset].growthFloorTokens)
+		assert.equal(settings.guards.retainTailTokens, EXPECTED_PRESET_FLOORS[preset].retainTailTokens)
 		assert.equal(windowCap(settings.plan), cap, `${preset} cap`)
 		assert.equal(settings.budget.maxTokens, cap)
 		assert.equal(settings.budget.headroomTokens, cap)
 		assert.equal(settings.windowOverridden, false)
 	}
+})
+
+test('explicit config and env guard/growth overrides beat preset floors', () => {
+	const explicit = resolveSettings(
+		{ preset: 'ultra', growthFloorTokens: 2048, guards: { retainTailTokens: 1024 } },
+		{},
+	)
+	assert.equal(explicit.plan.growthFloorTokens, 2048)
+	assert.equal(explicit.guards.retainTailTokens, 1024)
+
+	const fromEnv = resolveSettings(
+		{ preset: 'fusion' },
+		{ CORE_ATTENTION_GUARDS_RETAIN_TAIL: '2048' },
+	)
+	assert.equal(fromEnv.guards.retainTailTokens, 2048)
+
+	const envGrowth = resolveSettings(
+		{ preset: 'tight' },
+		{ growthFloorTokens: '999' },
+	)
+	// env can supply top-level growthFloorTokens through parseEnv? No dedicated env var;
+	// verify explicit config wins over env guards instead.
+	assert.equal(envGrowth.plan.growthFloorTokens, 4096)
 })
 
 test('explicit window fields override the preset and mark windowOverridden', () => {
@@ -257,7 +299,7 @@ test('deep merge keeps explicit nested fields and fills only missing ones', () =
 	const presetPlusPartial = resolveSettings({ preset: 'tight', window: { heavy: 9000 } }, {})
 	assert.equal(presetPlusPartial.plan.work, 32768)
 	assert.equal(presetPlusPartial.plan.heavy, 9000)
-	assert.equal(presetPlusPartial.plan.mid, 4096)
+	assert.equal(presetPlusPartial.plan.mid, 6144)
 
 	// Different nesting levels across layers: env fills recall.enabled,
 	// explicit fills recall.topK, defaults supply the rest.
@@ -280,15 +322,15 @@ test('deep merge keeps explicit nested fields and fills only missing ones', () =
 	assert.equal(ledger.ledger.rotateKeep, 9)
 })
 
-test('unknown preset falls back to fusion with a warning', () => {
+test('unknown preset falls back to the default preset (ultra) with a warning', () => {
 	const fromConfig = resolveSettings({ preset: 'nope' }, {})
-	assert.equal(fromConfig.preset, 'fusion')
+	assert.equal(fromConfig.preset, 'ultra')
 	assert.ok(fromConfig.warnings.some((warning) => warning.includes('nope') && warning.includes('preset')))
 
 	const fromEnv = resolveSettings({}, { CORE_ATTENTION_PRESET: 'turbo' })
-	assert.equal(fromEnv.preset, 'fusion')
+	assert.equal(fromEnv.preset, 'ultra')
 	assert.ok(fromEnv.warnings.some((warning) => warning.includes('turbo')))
-	assert.equal(fromEnv.plan.work, 65536)
+	assert.equal(fromEnv.plan.work, 163840)
 	assert.equal(windowCap(fromEnv.plan), DEFAULT_CAP)
 })
 
@@ -376,7 +418,7 @@ test('invalid env values are ignored without poisoning defaults', () => {
 			CORE_ATTENTION_HEAVY: '50000',
 		},
 	)
-	assert.equal(settings.plan.work, 65536, 'invalid work falls back to default')
+	assert.equal(settings.plan.work, 163840, 'invalid work falls back to default')
 	assert.equal(settings.plan.heavy, 50000, 'valid sibling env still applies')
 	assert.equal(settings.recall.enabled, true)
 	assert.equal(settings.recall.topK, 8)
@@ -398,7 +440,7 @@ test('budget reconciles derived and explicit values', () => {
 
 	const maxOnly = resolveSettings({ maxTokens: 50000 }, {})
 	assert.equal(maxOnly.budget.maxTokens, 50000)
-	assert.equal(maxOnly.budget.headroomTokens, DEFAULT_CAP)
+	assert.equal(maxOnly.budget.headroomTokens, ULTRA_CAP)
 	assert.deepEqual(maxOnly.budget.explicit, { maxTokens: true, headroomTokens: false, thresholdRatio: false })
 	assert.equal(maxOnly.budgetReconciled, false, 'one layer explicitly disagrees with the other')
 
@@ -606,13 +648,13 @@ test('ledger settings map from config, storage fallback, and env', () => {
 
 test('guards resolve from config and env with 0 defaults', () => {
 	const config = resolveSettings(
-		{ guards: { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 150000 } },
+		{ guards: { minPrefixTokens: 500, retainTailTokens: 1000, stopLineTokens: 350000 } },
 		{ CORE_ATTENTION_GUARDS_MIN_PREFIX: '111' },
 	)
 	assert.deepEqual(config.guards, {
 		minPrefixTokens: 500,
 		retainTailTokens: 1000,
-		stopLineTokens: 150000,
+		stopLineTokens: 350000,
 		protectReasoningPrefix: true,
 	})
 	assert.deepEqual(config.plan.guards, config.guards)
@@ -633,6 +675,17 @@ test('guards resolve from config and env with 0 defaults', () => {
 		protectReasoningPrefix: false,
 	})
 	assert.deepEqual(env.plan.guards, env.guards)
+
+	const zeroExplicit = resolveSettings(
+		{ guards: { minPrefixTokens: 0, retainTailTokens: 0, stopLineTokens: 0 } },
+		{},
+	)
+	assert.deepEqual(zeroExplicit.guards, {
+		minPrefixTokens: 0,
+		retainTailTokens: 0,
+		stopLineTokens: 0,
+		protectReasoningPrefix: true,
+	})
 
 	const invalid = resolveSettings(
 		{ guards: { minPrefixTokens: -1, retainTailTokens: Number.NaN } },
@@ -1169,4 +1222,154 @@ test('ui settings default to status pill on + simple mode and validate values', 
 	const invalid = resolveSettings({ ui: { settingsMode: 'expert' } }, {})
 	assert.equal(invalid.ui.settingsMode, 'simple')
 	assert.ok(invalid.warnings.some((w) => w.includes('ui.settingsMode')))
+})
+
+// ------------------------------------------------------- window-aware clamping
+
+test('resolveEffectiveWindow leaves plan unclamped without a usable model window', () => {
+	const plan = resolvePlan(PRESETS.ultra)
+	const guards = { minPrefixTokens: 0, retainTailTokens: 16384, stopLineTokens: 0, protectReasoningPrefix: true }
+	for (const modelWindow of [undefined, null, { contextWindow: 0 }, { contextWindow: -1 }, { contextWindow: Number.NaN }]) {
+		const result = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow })
+		assert.equal(result.clamped, false)
+		assert.equal(result.clampedFrom, null)
+		assert.equal(result.effectivePreset, 'ultra')
+		assert.equal(result.originalCap, ULTRA_CAP)
+		assert.equal(result.effectiveCap, ULTRA_CAP)
+		assert.equal(result.modelContextWindow, null)
+		assert.equal(result.usableWindow, null)
+		assert.equal(result.autoStopLineTokens, null)
+		assert.equal(result.guards.stopLineTokens, 0)
+		assert.deepEqual(result.plan, plan)
+	}
+})
+
+test('resolveEffectiveWindow probes 32K, 64K, 128K, 200K and 1M model windows', () => {
+	const plan = resolvePlan(PRESETS.ultra)
+	const guards = { minPrefixTokens: 0, retainTailTokens: 16384, stopLineTokens: 0, protectReasoningPrefix: true }
+
+	// 32K: even tight (45056) exceeds safeCap (~23263), so tight is scaled down
+	// proportionally while every structural tier stays positive.
+	const m32 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 32768 } })
+	assert.equal(m32.clamped, true)
+	assert.equal(m32.clampedFrom, 'ultra')
+	assert.equal(m32.effectivePreset, 'tight')
+	assert.equal(m32.modelContextWindow, 32768)
+	assert.ok(m32.effectiveCap <= 24000)
+	assert.ok(m32.plan.work > 0 && m32.plan.mid > 0 && m32.plan.heavy > 0 && m32.plan.coreMemory > 0)
+	assert.ok(m32.guards.retainTailTokens < 6144, 'guards scale down with the squeezed window')
+	assert.equal(m32.autoStopLineTokens, m32.guards.stopLineTokens)
+
+	// 64K: safeCap (~46526) fits tight (45056) cleanly.
+	const m64 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 65536 } })
+	assert.equal(m64.clamped, true)
+	assert.equal(m64.effectivePreset, 'tight')
+	assert.equal(m64.effectiveCap, TIGHT_CAP)
+	assert.equal(m64.plan.light, 0)
+	assert.equal(m64.guards.retainTailTokens, 6144)
+
+	// 128K (128000): safeCap (~90869) fits fusion (90112) cleanly.
+	const m128 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 128000 } })
+	assert.equal(m128.clamped, true)
+	assert.equal(m128.effectivePreset, 'fusion')
+	assert.equal(m128.effectiveCap, FUSION_CAP)
+	assert.equal(m128.plan.work, 65536)
+	assert.equal(m128.guards.retainTailTokens, 8192)
+
+	// 160K: safeCap fits fusion (90112).
+	const m160 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 160000 } })
+	assert.equal(m160.clamped, true)
+	assert.equal(m160.effectivePreset, 'fusion')
+	assert.equal(m160.effectiveCap, FUSION_CAP)
+	assert.equal(m160.plan.work, 65536)
+	assert.equal(m160.guards.retainTailTokens, 8192)
+
+	// 200K: safeCap (~143539) still fits fusion (90112) but not long (163840).
+	const m200 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 200000 } })
+	assert.equal(m200.clamped, true)
+	assert.equal(m200.effectivePreset, 'fusion')
+	assert.equal(m200.effectiveCap, FUSION_CAP)
+
+	// 256K (262144): safeCap (~194249) fits long (163840).
+	const m260 = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 262144 } })
+	assert.equal(m260.clamped, true)
+	assert.equal(m260.effectivePreset, 'long')
+	assert.equal(m260.effectiveCap, LONG_CAP)
+	assert.equal(m260.plan.light, 16384)
+
+	// 1M: ultra fits with room to spare, no clamping.
+	const m1m = resolveEffectiveWindow({ plan, guards, preset: 'ultra', modelWindow: { contextWindow: 1000000 } })
+	assert.equal(m1m.clamped, false)
+	assert.equal(m1m.clampedFrom, null)
+	assert.equal(m1m.effectivePreset, 'ultra')
+	assert.equal(m1m.effectiveCap, ULTRA_CAP)
+	assert.equal(m1m.plan.light, 24576)
+})
+
+test('resolveEffectiveWindow computes dynamic auto stop line and clamps high explicit stop lines to the OOM ceiling', () => {
+	const plan = resolvePlan(PRESETS.ultra)
+	const autoGuards = { minPrefixTokens: 0, retainTailTokens: 16384, stopLineTokens: 0, protectReasoningPrefix: true }
+	const m1m = resolveEffectiveWindow({ plan, guards: autoGuards, preset: 'ultra', modelWindow: { contextWindow: 1000000 } })
+	assert.equal(m1m.autoStopLineTokens, Math.min(Math.floor(850000 * 0.92), Math.max(Math.ceil(ULTRA_CAP * 1.15), Math.floor(850000 * 0.8))))
+	assert.equal(m1m.guards.stopLineTokens, m1m.autoStopLineTokens)
+
+	// Explicit stopLine below the usable ceiling is preserved verbatim.
+	const explicit = resolveEffectiveWindow({
+		plan,
+		guards: { ...autoGuards, stopLineTokens: 150000 },
+		preset: 'ultra',
+		modelWindow: { contextWindow: 200000 },
+	})
+	assert.equal(explicit.autoStopLineTokens, null)
+	assert.equal(explicit.guards.stopLineTokens, 150000)
+
+	// Explicit stopLine above the usable ceiling is clamped to floor(usable * 0.92).
+	const oversized = resolveEffectiveWindow({
+		plan,
+		guards: { ...autoGuards, stopLineTokens: 999999 },
+		preset: 'ultra',
+		modelWindow: { contextWindow: 200000 },
+	})
+	const usable = 200000 - Math.floor(200000 * 0.15)
+	assert.equal(oversized.guards.stopLineTokens, Math.floor(usable * 0.92))
+})
+
+test('resolveEffectiveWindow respects custom maxTokens and fixedOverheadTokens', () => {
+	const plan = resolvePlan(PRESETS.ultra)
+	const guards = { minPrefixTokens: 0, retainTailTokens: 16384, stopLineTokens: 0, protectReasoningPrefix: true }
+	const result = resolveEffectiveWindow({
+		plan,
+		guards,
+		preset: 'ultra',
+		modelWindow: { contextWindow: 65536, maxTokens: 8192, fixedOverheadTokens: 4096 },
+	})
+	const usable = 65536 - 8192
+	assert.equal(result.usableWindow, usable)
+	assert.equal(result.autoStopLineTokens, Math.min(Math.floor(usable * 0.92), Math.max(Math.ceil(result.effectiveCap * 1.15), Math.floor(usable * 0.8))))
+})
+
+test('resolveEffectiveWindow never raises user-configured tighter guard floors', () => {
+	const plan = resolvePlan(PRESETS.ultra)
+	const result = resolveEffectiveWindow({
+		plan,
+		guards: { minPrefixTokens: 0, retainTailTokens: 2048, stopLineTokens: 0, protectReasoningPrefix: true },
+		preset: 'ultra',
+		modelWindow: { contextWindow: 160000 },
+	})
+	assert.equal(result.effectivePreset, 'fusion')
+	assert.equal(result.guards.retainTailTokens, 2048, 'tighter explicit retainTail is never raised')
+})
+
+test('resolveSettings clamps the plan to the model window when modelWindow is supplied', () => {
+	const settings = resolveSettings({}, {}, { modelWindow: { contextWindow: 160000 } })
+	assert.equal(settings.preset, 'ultra')
+	assert.equal(settings.effectiveWindow.clamped, true)
+	assert.equal(settings.effectiveWindow.effectivePreset, 'fusion')
+	assert.equal(settings.effectiveWindow.originalCap, ULTRA_CAP)
+	assert.equal(settings.effectiveWindow.effectiveCap, FUSION_CAP)
+	assert.equal(settings.effectiveWindow.modelContextWindow, 160000)
+	assert.equal(windowCap(settings.plan), FUSION_CAP)
+	assert.equal(settings.budget.maxTokens, FUSION_CAP)
+	assert.equal(settings.guards.stopLineTokens, settings.effectiveWindow.autoStopLineTokens)
+	assert.ok(settings.guards.stopLineTokens > 0)
 })

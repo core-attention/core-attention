@@ -68,14 +68,23 @@ describe('@core-attention/core', () => {
 		assert.equal(first?.to, 'MID')
 		assert.equal(first?.start, 3)
 
-		// Once work is inside budget, adjacent MID siblings merge to HEAVY
-		const underWork = [
+		// Once work is inside budget, adjacent MID siblings merge to HEAVY only
+		// when MID exceeds its tier budget or the window is over budget.
+		const underBudget = [
 			{ seq: 0, tokens: 100, kind: 'system', tier: null },
 			{ seq: 1, tokens: 300, kind: 'tier', tier: 'MID' },
 			{ seq: 2, tokens: 300, kind: 'tier', tier: 'MID' },
 			{ seq: 3, tokens: 400, kind: 'work', tier: null },
 		]
-		const merge = planNextTransition(underWork, plan)
+		assert.equal(planNextTransition(underBudget, plan), null, 'MID stays warm while under plan.mid')
+
+		const overMid = [
+			{ seq: 0, tokens: 100, kind: 'system', tier: null },
+			{ seq: 1, tokens: 600, kind: 'tier', tier: 'MID' },
+			{ seq: 2, tokens: 600, kind: 'tier', tier: 'MID' },
+			{ seq: 3, tokens: 400, kind: 'work', tier: null },
+		]
+		const merge = planNextTransition(overMid, plan)
 		assert.equal(merge?.op, 'merge')
 		assert.equal(merge?.to, 'HEAVY')
 		assert.equal(merge?.start, 1)
@@ -278,16 +287,34 @@ describe('@core-attention/core', () => {
 		assert.equal(balanced?.end, 1)
 	})
 
-	it('prevents HEAVY self-merge by default, extracts verbatim fact anchors, and guards protected reasoning', () => {
+	it('enables HEAVY self-merge by default but budget-gates it, extracts verbatim fact anchors, and guards protected reasoning', () => {
 		const plan = { ...defaultPlan(), work: 1000, mid: 1000, heavy: 1000, light: 0, minViableShadowTokens: 100, mergeFloorTokens: 400 }
+		assert.equal(defaultPlan().allowHeavySelfMerge, true)
 		const heavySurface = [
 			{ seq: 0, tokens: 100, kind: 'system', tier: null },
 			{ seq: 1, tokens: 400, kind: 'tier', tier: 'HEAVY' },
 			{ seq: 2, tokens: 400, kind: 'tier', tier: 'HEAVY' },
 			{ seq: 3, tokens: 200, kind: 'work', tier: null },
 		]
+		// 800 HEAVY tokens is inside plan.heavy (1000) and the total is under cap,
+		// so even with allowHeavySelfMerge enabled the pair stays quiet.
 		assert.equal(planNextTransition(heavySurface, plan), null)
-		assert.equal(planNextTransition(heavySurface, { ...plan, allowHeavySelfMerge: true })?.op, 'merge')
+		assert.equal(planNextTransition(heavySurface, { ...plan, allowHeavySelfMerge: false }), null)
+		assert.equal(planNextTransition(heavySurface, { ...plan, allowHeavySelfMerge: true }), null)
+
+		// Once HEAVY exceeds plan.heavy, the oldest adjacent pair self-merges.
+		const overHeavy = [
+			{ seq: 0, tokens: 100, kind: 'system', tier: null },
+			{ seq: 1, tokens: 600, kind: 'tier', tier: 'HEAVY' },
+			{ seq: 2, tokens: 600, kind: 'tier', tier: 'HEAVY' },
+			{ seq: 3, tokens: 200, kind: 'work', tier: null },
+		]
+		const selfMerge = planNextTransition(overHeavy, plan)
+		assert.equal(selfMerge?.op, 'merge')
+		assert.equal(selfMerge?.to, 'HEAVY')
+		assert.equal(selfMerge?.start, 1)
+		assert.equal(selfMerge?.end, 2)
+		assert.equal(planNextTransition(overHeavy, { ...plan, allowHeavySelfMerge: false }), null)
 
 		const anchors = extractFactAnchors([
 			'== OLDER HISTORY — medium summary ==\nsummary line',

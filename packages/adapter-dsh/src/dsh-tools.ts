@@ -219,6 +219,9 @@ export function windowStatusTool(
 					total: { type: 'number', required: true },
 					cap: { type: 'number', required: true },
 					overBudget: { type: 'boolean', required: true },
+					effectivePreset: { type: 'string' },
+					clampedFrom: { type: 'string' },
+					modelContextWindow: { type: 'number' },
 					tiers: { type: 'object', required: true, additionalProperties: true },
 					transitions: { type: 'object', required: true, additionalProperties: true },
 					declined: { type: 'object', required: true, additionalProperties: true },
@@ -232,6 +235,9 @@ export function windowStatusTool(
 					total: number
 					cap: number
 					overBudget: boolean
+					effectivePreset?: string
+					clampedFrom?: string | null
+					modelContextWindow?: number | null
 					tiers: Record<string, { tokens: number; count: number }>
 					transitions: Record<string, number>
 					declined: Record<string, number>
@@ -247,7 +253,13 @@ export function windowStatusTool(
 				{
 					type: 'text',
 					text:
-						`window ${value.total} / cap ${value.cap} tokens (${value.overBudget ? 'OVER budget' : 'within budget'})\n` +
+						`window ${value.total} / cap ${value.cap} tokens (${value.overBudget ? 'OVER budget' : 'within budget'})` +
+						(value.effectivePreset ? ` · preset ${value.effectivePreset}` : '') +
+						(value.clampedFrom ? ` (clamped from ${value.clampedFrom})` : '') +
+						(typeof value.modelContextWindow === 'number' && value.modelContextWindow > 0
+							? ` · model window ${value.modelContextWindow}`
+							: '') +
+						`\n` +
 						Object.entries(value.tiers)
 							.map(([tier, info]) => `  ${tier}: ${info.tokens} tokens across ${info.count} nodes`)
 							.join('\n') +

@@ -28,19 +28,21 @@ dsh plugin --profile core-attention-dev add ./packages/adapter-dsh
 ## Window Budget Profiles (`preset`)
 
 Presets are complete window budget profiles. `cordis.patch.yml` sets only
-`preset: fusion` — do not pin `window.*` or `observeOnly` there, or explicit
+`preset: ultra` — do not pin `window.*` or `observeOnly` there, or explicit
 values will override the selected profile (the UI then shows "custom window").
+Model-window clamping automatically downgrades on smaller local models
+(`ultra → fusion` on 128K, `ultra → tight` on 64K) while leaving 1M models unclamped.
 
 | Profile | Total cap | Core Memory | HEAVY | MID | LIGHT | Work | Typical use |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `tight` | 45,056 | 4,096 | 4,096 | 4,096 | 0 | 32,768 | small models / short contexts, earlier compaction |
-| `fusion` (default) | 90,112 | 8,192 | 8,192 | 8,192 | 0 | 65,536 | current DSH default experience |
-| `long` | 172,032 | 16,384 | 32,768 | 16,384 | 0 | 106,496 | 128K+ context models |
-| `ultra` | 245,760 | 32,768 | 32,768 | 16,384 | 0 | 163,840 | 1M-class context models, fewer compactions |
+| `tight` | 45,056 | 2,048 | 4,096 | 6,144 | 0 | 32,768 | local 64K small windows, earlier compaction |
+| `fusion` | 90,112 | 4,096 | 8,192 | 12,288 | 0 | 65,536 | 128K balanced tier |
+| `long` | 163,840 | 8,192 | 16,384 | 16,384 | 16,384 | 106,496 | 200K–256K three-tier progressive forgetting |
+| `ultra` (default) | 245,760 | 8,192 | 24,576 | 24,576 | 24,576 | 163,840 | 512K–1M+ sustained evolution |
 
 - `observeOnly` is an independent switch: record window/decisions but do not
   compact, offload, or inject recall. Legacy `preset: observe` is still accepted
-  and normalized to `fusion` + `observeOnly: true`.
+  and normalized to `ultra` + `observeOnly: true`.
 - Precedence stays **explicit config > env > preset > default**. Any explicit
   `window.*` value or `CORE_ATTENTION_{CORE_MEMORY,HEAVY,MID,LIGHT,WORK}` env
   override wins and is reported as `windowOverridden: true`.
@@ -80,7 +82,7 @@ Cloud OpenAI-compatible embeddings (prefer `apiKeyEnv`; inline `apiKey` is optio
         rrfK: 60
 ```
 
-When `enabled: true` but `baseURL` or `model` is empty, the adapter logs a warning and falls back to BM25.
+When `enabled: true` but `baseURL` or `model` is empty, the adapter logs a warning and falls back to BM25. Oversized documents are distilled before embedding by default (`CORE_ATTENTION_EMBEDDING_DISTILL`, default `true`; `CORE_ATTENTION_EMBEDDING_MAX_EMBEDDING_CHARS` tunes the per-document character budget); background warm-up is async fire-and-forget and strictly fail-open.
 
 ## Debug JSONL Logging (`debug`)
 
@@ -158,7 +160,7 @@ The package ships a browser client half (`./client` -> `dist/client.js`) that re
 - **Registration**: `plugins.row.config` key `@core-attention/dsh#core-attention-compaction`. `view: 'summary'` returns a one-line description; `view: 'page'` renders the settings page. In DSH 0.4 open the plugin's package page in **Plugins** and click the component row (`core-attention-compaction`) to open this page. The page uses the host-provided `props.form` (`state` + `mutate`) and falls back to the injection-free `ctx.get('configForms')` accessor (`core-attention-compaction` then `@core-attention/dsh`) when `props.form` is absent. If neither is available it degrades to a read-only view built from `/status` effective settings.
 - **Layout**: three tabs (`基础设置` / `召回增强` / `审计与调试`) with a top `简单` / `高级` mode toggle persisted via `ui.settingsMode`. Simple mode shows the common fields; advanced mode reveals window numbers, convergence/guards/offload tuning, scope/workspaces, embedding tuning, debug events/content/path/rotation, full ledger/storage rotation, and custom update registry. Switching mode or tab never drops the draft.
 - **Editing model**: controls edit a local draft; `保存更改` submits one atomic `form.mutate([...ops], revision)` diff (nested paths like `window.work`), and `还原` discards the draft. Field validation runs client-side; failed saves keep the draft and show field/global errors; successful saves show in-place feedback and any `requiresReload` fields from `/status`.
-- **Presets**: four budget cards (`tight` 45K / `fusion` 90K / `long` 172K / `ultra` 245K) with a live stacked window preview. Switching presets writes `preset` and clears explicit `window.*` overrides; manual window edits show a "custom window" marker and "restore preset values" (`unset`). Legacy `preset: observe` is normalized to `fusion` + `observeOnly` on the next save.
+- **Presets**: four budget cards (`tight` 45K / `fusion` 90K / `long` 160K / `ultra` 245K default) with a live stacked window preview. Switching presets writes `preset` and clears explicit `window.*` overrides; manual window edits show a "custom window" marker and "restore preset values" (`unset`). Legacy `preset: observe` is normalized to `ultra` + `observeOnly` on the next save.
 - **Embedding**: oMLX / Ollama / OpenAI-compatible templates fill draft fields; `测试连接` calls `/api/core-attention/embedding/test` with draft values (no save required) and maps classified errors; `apiKey` is a write-only password field with configured/not-configured state (never echoed).
 - **Update channel**: current version, channel (`latest` / `beta`), daily auto-check switch (default on), optional custom registry, manual `检查更新` calling `/api/core-attention/update/check`, release link, and `查看更新` delegating to `pluginNavigation.openBundle('@core-attention/dsh')` when available. The plugin never downloads or replaces itself.
 - **Audit & debug**: ledger/storage rotation fields; Debug toggle expands the debug panel (`summary`/`verbose`, event chips, `includeContent` + privacy hint, path, rotation), storage stats (`/storage/stats`), recent records (`/debug/tail`), two-step clear (`/debug/clear`), and copy path.
@@ -178,8 +180,8 @@ The same client bundle registers a runtime status pill in the session composer d
 - **Registration**: `conversation.composer.dock` list entry id `core-attention-status`, order `10`, locale `core-attention`. It never replaces other dock entries, is guarded against duplicate/HMR registration, and renders nothing without a session id.
 - **Compact pill**: mini stacked usage bar plus `54K / 90K · 97.4%` (compact tokens and one-decimal cache hit rate); over-budget shows a warning icon + `超预算`, frozen shows a pause icon + `已暂停`, unavailable shows `— · 不可用`, and loading/failure keep the height stable with a retry control. Full values are available in the tooltip and accessible name. `ui.showStatusPill=false` hides the pill reactively (configForms snapshot, falling back to `/status` ui; default visible).
 - **Data lifecycle**: `POST /api/core-attention/session-status` is refreshed on mount/session change, on standard session running/status transitions, on visibility regain, and every 3s only while the popover is open. Requests are aborted on close/unmount/session change, only the latest sequence is accepted, and the last successful data is retained on errors with an inline retry.
-- **Popover**: portaled to `document.body` (`role="dialog"`, `aria-labelledby`, focus trap, Esc/close returns focus to the pill, outside click closes), anchored above the pill with viewport flip/shift, 8px margins, resize/scroll repositioning, and narrow (390px) fit. It shows full usage, stacked bar + tier legend (`Core Memory` from `system`, `HEAVY`, `MID`, `LIGHT`, `Work`, and unknown kinds under `其他`), cache read/input/request details, session transition and declined statistics (aggregate + main reason), a read-only height-limited Core Memory preview, and footer version.
-- **Controls**: `暂停压缩 / 恢复压缩` calls `/session-control` `freeze` / `unfreeze` with optimistic UI + rollback and inline error; the temporary preset select (`跟随全局` / `tight` / `long` / `ultra`) calls `set-preset` / `clear-preset` for the current session only; `打开 Core Attention 设置` delegates to `pluginNavigation.openBundle('@core-attention/dsh')` and is hidden when unavailable. Validation errors and session-not-found are mapped to localized inline messages.
+- **Popover**: portaled to `document.body` (`role="dialog"`, `aria-labelledby`, focus trap, Esc/close returns focus to the pill, outside click closes), anchored above the pill with viewport flip/shift, 8px margins, resize/scroll repositioning, and narrow (390px) fit. It shows full usage, stacked bar + tier legend (`Core Memory` from `system`, `HEAVY`, `MID`, `LIGHT`, `Work`, and unknown kinds under `其他`), cache read/input/request details, a compact clamped-preset hint when `clampedFrom` is set, session transition and declined statistics (aggregate + main reason), a read-only height-limited Core Memory preview, and footer version.
+- **Controls**: `暂停压缩 / 恢复压缩` calls `/session-control` `freeze` / `unfreeze` with optimistic UI + rollback and inline error; the temporary preset select (`跟随全局` / `tight` / `fusion` / `long` / `ultra`) calls `set-preset` / `clear-preset` for the current session only; `打开 Core Attention 设置` delegates to `pluginNavigation.openBundle('@core-attention/dsh')` and is hidden when unavailable. Validation errors and session-not-found are mapped to localized inline messages.
 - **Styling**: all colors come from host `--dsw-*` tokens (including light/dark tier grays and the single business accent), with reduced-motion support. `src/client/pill/pill-model.ts` stays pure and is emitted to `dist/client/pill/` for `node:test` coverage alongside the host API wrappers.
 
 ## Hot Reload, Session Control & Host API
@@ -192,7 +194,8 @@ connection service is unavailable):
   resolved ledger/debug paths, UI preferences, and `requiresReload`.
 - `/session-status` — live window snapshot (`total/cap/overBudget/tiers/
   transitions/declined/saturated/cache`), freeze/temporary-preset state,
-  effective preset, truncated Core Memory preview.
+  `effectivePreset` / `clampedFrom` / `modelContextWindow`, and truncated Core
+  Memory preview.
 - `/session-control` — session-level `freeze` / `unfreeze` / `set-preset` /
   `clear-preset`. Freeze pauses regular pressure compaction (no compaction,
   offload, or recall injection) while `context-overflow` keeps the base

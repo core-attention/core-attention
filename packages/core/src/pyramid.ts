@@ -52,7 +52,7 @@ export interface WindowAccounting {
 	cap: number
 }
 
-/** Default window plan (64K verbatim work, LIGHT disabled by default, convergence guards enabled). */
+/** Default window plan. */
 export function defaultPlan(): WindowPlan {
 	return {
 		coreMemory: 8192,
@@ -73,13 +73,18 @@ export function defaultPlan(): WindowPlan {
 		localShrinkRatio: 0.85,
 		minViableShadowTokens: MIN_VIABLE_SHADOW_TOKENS,
 		mergeFloorTokens: DEFAULT_MERGE_FLOOR_TOKENS,
-		allowHeavySelfMerge: false,
+		allowHeavySelfMerge: true,
 	}
 }
 
 /** Window ceiling implied by a plan. */
 export function windowCap(plan: Pick<WindowPlan, 'coreMemory' | 'heavy' | 'mid' | 'light' | 'work'>): number {
 	return plan.coreMemory + plan.heavy + plan.mid + plan.light + plan.work
+}
+
+/** Per-tier budget for a pyramid tier. */
+export function tierBudget(plan: WindowPlan, tier: Tier): number {
+	return tier === 'LIGHT' ? plan.light : tier === 'MID' ? plan.mid : plan.heavy
 }
 
 /** Merge a partial config over defaults into a complete, detached window plan. */
@@ -156,10 +161,11 @@ export function planNextTransition(
 		if (tier === 'LIGHT' && plan.light <= 0) continue
 		if (tier === 'HEAVY' && !plan.allowHeavySelfMerge) continue
 		const to = MERGE_TARGET[tier]
-		if (to === 'MID' && plan.mid <= 0) continue
-		if (to === 'HEAVY' && plan.heavy <= 0) continue
+		if (tierBudget(plan, to) <= 0) continue
 		if (stats.tierCounts[tier] < 2) continue
-		const merge = planMerge(nodes, tier, to, plan, before, after)
+		const overTier = stats.tierTokens[tier] > tierBudget(plan, tier)
+		if (!overTier && !stats.overBudget) continue
+		const merge = planMerge(nodes, tier, to, plan, before, after, overTier || stats.overBudget)
 		if (merge) return merge
 	}
 	return null
@@ -365,6 +371,7 @@ function planMerge(
 	plan: WindowPlan,
 	before: (seq: number) => boolean,
 	after: (seq: number) => boolean,
+	overBudget = false,
 ): Transition | null {
 	const positions: number[] = []
 	for (let i = 0; i < nodes.length; i += 1) {
@@ -373,16 +380,17 @@ function planMerge(
 	}
 	if (positions.length < 2) return null
 
+	const minFloor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
+	const floor = overBudget
+		? minFloor
+		: Math.max(minFloor, plan.mergeFloorTokens ?? DEFAULT_MERGE_FLOOR_TOKENS)
+
 	for (let k = 0; k + 1 < positions.length; k += 1) {
 		const a = positions[k]
 		const b = positions[k + 1]
 		if (b !== a + 1) continue
 		if (!before(nodes[a].seq) || !after(nodes[b].seq)) continue
 		const fromTok = nodes[a].tokens + nodes[b].tokens
-		const floor = Math.max(
-			plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS,
-			plan.mergeFloorTokens ?? DEFAULT_MERGE_FLOOR_TOKENS,
-		)
 		if (fromTok < floor) continue
 		return {
 			op: 'merge',

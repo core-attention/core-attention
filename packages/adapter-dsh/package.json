@@ -1,6 +1,6 @@
 {
   "name": "@core-attention/dsh",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "DeepSeek Harness adapter for Core Attention: LOD summary pyramid compaction backend, ingress offloading, core memory, and verbatim recall.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Core Attention Contributors (jdjingdian)",

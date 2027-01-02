@@ -151,6 +151,8 @@ export interface SessionStatusValue {
 	frozen?: boolean
 	overridePreset?: string | null
 	effectivePreset?: string
+	clampedFrom?: string | null
+	modelContextWindow?: number | null
 	coreMemory?: string
 }
 

@@ -30,6 +30,7 @@ import {
 	recallSignature,
 	renderPlanBlock,
 	renderRecallBlock,
+	resolveEffectiveWindow,
 	resolveOffloadPolicy,
 	resolveSettings,
 	shouldOffload,
@@ -44,6 +45,7 @@ import {
 import type {
 	ClassifiedNode,
 	DecisionEvent,
+	EffectiveWindowResolution,
 	GuardPolicy,
 	HarnessHostPort,
 	NormalizedUsage,
@@ -233,6 +235,7 @@ export class AttentionOrchestrator {
 	private readonly _usageState = new Map<string, { scannedTo: number; records: NormalizedUsage[] }>()
 	private readonly _frozenSessions = new Set<string>()
 	private readonly _presetOverrides = new Map<string, PresetName>()
+	private readonly _turnRejections = new Map<string, number>()
 
 	constructor(options: OrchestratorOptions = {}) {
 		this.settings = options.settings ?? resolveSettings(options.config ?? {}, options.env ?? process.env)
@@ -323,6 +326,29 @@ export class AttentionOrchestrator {
 	/** Effective window plan for one session (preset override applied). */
 	planFor(sessionId: string): WindowPlan {
 		return this.effectiveSettingsFor(sessionId).plan
+	}
+
+	/**
+	 * Resolve the effective window plan, guards, preset metadata and stop line,
+	 * applying model-window clamping from `host.modelWindow()` when available.
+	 * Fail-open: a throwing or absent `modelWindow()` is treated as unknown.
+	 */
+	effectiveWindowFor(host: HarnessHostPort): EffectiveWindowResolution {
+		const effective = this.effectiveSettingsFor(host.sessionId)
+		let modelWindow = null
+		try {
+			if (typeof host.modelWindow === 'function') {
+				modelWindow = host.modelWindow() ?? null
+			}
+		} catch {
+			modelWindow = null
+		}
+		return resolveEffectiveWindow({
+			plan: effective.plan,
+			guards: effective.guards,
+			preset: effective.preset,
+			modelWindow,
+		})
 	}
 
 	/** Freeze/unfreeze regular pressure compaction for one session. */
@@ -476,6 +502,13 @@ export class AttentionOrchestrator {
 					)
 				}
 			}
+			if (!effective.observeOnly && effective.recall.enabled) {
+				try {
+					this.logIndex.warm(host.log)
+				} catch {
+					// Background pre-indexing must never fail the step.
+				}
+			}
 		} catch (error) {
 			host.warn?.('window accounting failed', error)
 		}
@@ -541,6 +574,7 @@ export class AttentionOrchestrator {
 	onTurnIdle(sessionId: string): void {
 		if (!sessionId) return
 		this.windowFor(sessionId).resetTurn()
+		this._turnRejections.delete(String(sessionId))
 	}
 
 	/** Record that the host fulfilled a transition using local extractive folding. */
@@ -562,6 +596,7 @@ export class AttentionOrchestrator {
 		this._usageState.delete(id)
 		this._frozenSessions.delete(id)
 		this._presetOverrides.delete(id)
+		this._turnRejections.delete(id)
 		this.logIndex.forget(id)
 		this.coreMemory.forget(id)
 		this.planStore.forget(id)
@@ -571,7 +606,8 @@ export class AttentionOrchestrator {
 	windowSnapshot(host: HarnessHostPort): WindowSnapshot {
 		this.syncUsage(host.log)
 		const surface = host.classifySurface()
-		const plan = this.planFor(host.sessionId)
+		const resolved = this.effectiveWindowFor(host)
+		const plan = resolved.plan
 		const accounted = accountedTokens(surface)
 		const win = this.windowFor(host.sessionId)
 		win.plan = plan
@@ -587,8 +623,8 @@ export class AttentionOrchestrator {
 		const cache = summarizeMetrics(usageRecords)
 		return {
 			total: accounted,
-			cap: windowCap(plan),
-			overBudget: accounted > windowCap(plan),
+			cap: resolved.effectiveCap,
+			overBudget: accounted > resolved.effectiveCap,
 			tiers,
 			transitions: {
 				demotions: stats.demotions ?? 0,
@@ -599,6 +635,9 @@ export class AttentionOrchestrator {
 			},
 			declined: Object.fromEntries(Object.entries(stats).filter(([key]) => key.startsWith('declined'))),
 			saturated: win.saturated,
+			effectivePreset: resolved.effectivePreset,
+			clampedFrom: resolved.clamped ? resolved.clampedFrom : null,
+			modelContextWindow: resolved.modelContextWindow,
 			cache,
 		}
 	}
@@ -607,18 +646,31 @@ export class AttentionOrchestrator {
 	 * Try folding a span locally with zero LLM tokens when it is mostly
 	 * machine-generated and shrinks past `localShrinkRatio`.
 	 */
-	tryLocalFold(text: string, shadowedTokens: number, tier: Tier, anchorLabel = ''): LocalFoldOutput | null {
-		if (!this.settings.plan.localFold || !text) return null
-		const folded = extractiveFold(text, this.settings.plan.lightLocalCapTokens)
-		if (folded.logFraction < this.settings.plan.lightLogFraction) return null
+	tryLocalFold(
+		text: string,
+		shadowedTokens: number,
+		tier: Tier,
+		anchorLabel = '',
+		sessionId?: string,
+	): LocalFoldOutput | null {
+		const plan = sessionId ? this.planFor(sessionId) : this.settings.plan
+		if (!plan.localFold || !text) return null
+		const estimated = estimateTokens(text)
+		const baseline = Math.max(
+			Number.isFinite(shadowedTokens) && shadowedTokens > 0 ? shadowedTokens : 0,
+			estimated,
+		)
+		const budget = Math.max(1, Math.floor(baseline * plan.localShrinkRatio))
+		const cap = Math.max(1, Math.min(plan.lightLocalCapTokens, budget))
+		const folded = extractiveFold(text, cap)
+		if (folded.logFraction < plan.lightLogFraction) return null
 		if (!folded.text.trim()) return null
-		const budget = Math.max(1, Math.floor(shadowedTokens * this.settings.plan.localShrinkRatio))
 		if (folded.tokens > budget) return null
 		const body = anchorLabel ? `${anchorLabel}\n${folded.text}` : folded.text
 		const tagged = tagTier(tier, body)
 		return {
 			text: tagged,
-			tokens: anchorLabel ? estimateTokens(tagged) : folded.tokens,
+			tokens: estimateTokens(tagged),
 			logFraction: folded.logFraction,
 		}
 	}
@@ -743,6 +795,15 @@ export class AttentionOrchestrator {
 		const plan = effective.plan
 		if (!plan.auto) return null
 
+		const resolved = this.effectiveWindowFor(host)
+		const effectivePlan = resolved.plan
+		const guards = resolved.guards
+		const effectivePreset = resolved.effectivePreset
+		const auditWindow =
+			resolved.clamped && resolved.clampedFrom !== null
+				? { preset: effectivePreset, clampedFrom: resolved.clampedFrom }
+				: { preset: effectivePreset }
+
 		if (effective.sessionScope === 'subagent' && host.origin !== 'subagent') return null
 
 		const cwd = String(host.cwd ?? '')
@@ -751,8 +812,8 @@ export class AttentionOrchestrator {
 		}
 
 		const win = this.windowFor(sessionId)
-		win.plan = plan
-		const cap = windowCap(plan)
+		win.plan = effectivePlan
+		const cap = resolved.effectiveCap
 		const observeOnly = effective.observeOnly
 
 		this.syncUsage(host.log)
@@ -772,7 +833,7 @@ export class AttentionOrchestrator {
 
 		if (this.offload.enabled) {
 			try {
-				await this._scanOffloads(host, signal, { observe: observeOnly, plan })
+				await this._scanOffloads(host, signal, { observe: observeOnly, plan: effectivePlan })
 			} catch (error) {
 				host.warn?.('offload scan failed', error)
 				this._recordDecision({
@@ -810,7 +871,7 @@ export class AttentionOrchestrator {
 		}
 
 		if (this._debugEnabled()) {
-			const stats = account(surface, plan)
+			const stats = account(surface, effectivePlan)
 			this._debug(
 				'window',
 				{
@@ -845,8 +906,8 @@ export class AttentionOrchestrator {
 			}
 		}
 
-		const emergency = isEmergency(accounted, this.guards)
-		const verdict = win.shouldCompact(accounted, plan, { emergency })
+		const emergency = isEmergency(accounted, guards)
+		const verdict = win.shouldCompact(accounted, effectivePlan, { emergency })
 		if (!verdict.allowed) {
 			win.stats.declined = (win.stats.declined ?? 0) + 1
 			win.stats[`declined_${verdict.reason}`] = (win.stats[`declined_${verdict.reason}`] ?? 0) + 1
@@ -857,7 +918,23 @@ export class AttentionOrchestrator {
 				step: win.step,
 				accountedTokens: accounted,
 				cap,
-				preset: effective.preset,
+				...auditWindow,
+				observeOnly,
+			})
+			return null
+		}
+
+		if (!emergency && (this._turnRejections.get(sessionId) ?? 0) >= 2) {
+			win.stats.declined = (win.stats.declined ?? 0) + 1
+			win.stats['declined_turn-rejection-paused'] = (win.stats['declined_turn-rejection-paused'] ?? 0) + 1
+			this._recordDecision({
+				action: 'decline',
+				reason: 'turn-rejection-paused',
+				sessionId,
+				step: win.step,
+				accountedTokens: accounted,
+				cap,
+				...auditWindow,
 				observeOnly,
 			})
 			return null
@@ -899,7 +976,7 @@ export class AttentionOrchestrator {
 				try {
 					const semantic = planSemanticTransition(
 						surface,
-						plan,
+						effectivePlan,
 						planUnits,
 						before,
 						after,
@@ -913,11 +990,11 @@ export class AttentionOrchestrator {
 			const maxEndSeq = activeMaxEndSeq()
 			const legacy =
 				maxEndSeq !== undefined
-					? planNextTransition(surface, plan, before, after, maxEndSeq)
-					: planNextTransition(surface, plan, before, after)
+					? planNextTransition(surface, effectivePlan, before, after, maxEndSeq)
+					: planNextTransition(surface, effectivePlan, before, after)
 			if (legacy) return { transition: legacy, selection: 'legacy', overBudgetFallback: false }
 			if (accounted > cap) {
-				const fallback = planOverBudgetDemote(surface, plan, before, after)
+				const fallback = planOverBudgetDemote(surface, effectivePlan, before, after)
 				if (fallback) {
 					return { transition: fallback, selection: 'over-budget-demote', overBudgetFallback: true }
 				}
@@ -934,7 +1011,7 @@ export class AttentionOrchestrator {
 			let selection = initial.selection
 			let overBudgetFallback = initial.overBudgetFallback
 			if (!transition) {
-				const stats = account(surface, plan)
+				const stats = account(surface, effectivePlan)
 				win.stats.declined += 1
 				this._recordDecision({
 					action: 'decline',
@@ -943,10 +1020,10 @@ export class AttentionOrchestrator {
 					step: win.step,
 					accountedTokens: accounted,
 					cap,
-					preset: effective.preset,
+					...auditWindow,
 					observeOnly,
 					detail:
-						`overBudget=${accounted > cap} work=${stats.work}/${plan.work} ` +
+						`overBudget=${accounted > cap} work=${stats.work}/${effectivePlan.work} ` +
 						`tiers(LIGHT=${stats.tierCounts.LIGHT} MID=${stats.tierCounts.MID} HEAVY=${stats.tierCounts.HEAVY}) ` +
 						`total=${stats.total}/${stats.cap}${planDetail}`,
 				})
@@ -992,7 +1069,7 @@ export class AttentionOrchestrator {
 				nodes: surface,
 				transition,
 				accountedTokens: accounted,
-				policy: this.guards,
+				policy: guards,
 			})
 			this._debug(
 				'decision',
@@ -1030,7 +1107,7 @@ export class AttentionOrchestrator {
 						nodes: surface,
 						transition,
 						accountedTokens: accounted,
-						policy: this.guards,
+						policy: guards,
 					})
 					this._debug(
 						'decision',
@@ -1053,6 +1130,7 @@ export class AttentionOrchestrator {
 			if (!guard.allowed) {
 				win.stats.declined = (win.stats.declined ?? 0) + 1
 				win.stats[`declined_${guard.reason}`] = (win.stats[`declined_${guard.reason}`] ?? 0) + 1
+				if (!emergency) this._noteTurnRejection(sessionId)
 				this._recordDecision({
 					action: 'decline',
 					reason: guard.reason,
@@ -1064,6 +1142,7 @@ export class AttentionOrchestrator {
 					fromTokens: transition.fromTok,
 					accountedTokens: accounted,
 					cap,
+					...auditWindow,
 					prefixTokens: guard.prefixTokens,
 					retainedTailTokens: guard.retainedTailTokens,
 				})
@@ -1109,6 +1188,7 @@ export class AttentionOrchestrator {
 				win.noteFailedAttempt(accounted)
 				win.stats.declined += 1
 				win.stats['declined_failed-attempt'] = (win.stats['declined_failed-attempt'] ?? 0) + 1
+				if (!emergency) this._noteTurnRejection(sessionId)
 				this._recordDecision({
 					action: 'failed',
 					reason: 'compact-error',
@@ -1121,6 +1201,7 @@ export class AttentionOrchestrator {
 					fromTokens: transition.fromTok,
 					accountedTokens: accounted,
 					cap,
+					...auditWindow,
 				})
 				break
 			}
@@ -1144,6 +1225,7 @@ export class AttentionOrchestrator {
 			}
 
 			win.recordTransition({ beforeTokens, afterTokens: accounted })
+			this._turnRejections.set(sessionId, 0)
 			this.ledger.transition({ ...transition, sessionId }, result)
 			this._debug(
 				'transition',
@@ -1179,6 +1261,7 @@ export class AttentionOrchestrator {
 				fromTokens: transition.fromTok,
 				accountedTokens: accounted,
 				cap,
+				...auditWindow,
 				...(selection ? { selection } : {}),
 				...(transition.semantic ? { semantic: transition.semantic } : {}),
 				...(overBudgetFallback ? { detail: 'over-budget-fallback' } : {}),
@@ -1188,6 +1271,10 @@ export class AttentionOrchestrator {
 		}
 
 		return last
+	}
+
+	private _noteTurnRejection(sessionId: string): void {
+		this._turnRejections.set(sessionId, (this._turnRejections.get(sessionId) ?? 0) + 1)
 	}
 
 	private async _injectRecallBlock(host: HarnessHostPort): Promise<void> {

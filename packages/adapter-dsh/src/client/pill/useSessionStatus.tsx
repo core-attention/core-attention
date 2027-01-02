@@ -196,6 +196,7 @@ export function useSessionStatus(options: UseSessionStatusOptions): UseSessionSt
 						typeof result.effectivePreset === 'string' && result.effectivePreset.trim() !== ''
 							? result.effectivePreset.trim()
 							: previous.data.effectivePreset,
+					clampedFrom: null,
 				},
 			}
 		})

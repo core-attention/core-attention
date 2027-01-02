@@ -1942,6 +1942,13 @@ details.ca-folded-section[open] > summary .ca-chevron {
   font-weight: 500;
 }
 
+.ca-pop-clamped {
+  margin-top: 5px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .ca-pop-legend {
   display: flex;
   flex-wrap: wrap;

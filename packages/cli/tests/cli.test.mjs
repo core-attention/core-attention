@@ -481,11 +481,11 @@ test('--help, --version, missing file, and unknown command return expected exit 
 
 	const version = captureIo()
 	assert.equal(runCli(['--version'], version.io), 0)
-	assert.equal(version.stdout().trim(), '0.2.3')
+	assert.equal(version.stdout().trim(), '0.4.0')
 
 	const shortVersion = captureIo()
 	assert.equal(runCli(['-v'], shortVersion.io), 0)
-	assert.equal(shortVersion.stdout().trim(), '0.2.3')
+	assert.equal(shortVersion.stdout().trim(), '0.4.0')
 
 	const missing = captureIo()
 	assert.equal(runCli(['inspect', join(root, 'does-not-exist.jsonl')], missing.io), 1)

@@ -9,7 +9,7 @@
  */
 
 import { resolveEmbeddingApiKey, resolveSettings, tagTier } from '@core-attention/core'
-import type { ResolvedSettings, SemanticAnchor, SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
+import type { ModelWindowInfo, ResolvedSettings, SemanticAnchor, SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
 import { AttentionOrchestrator, DebugLog } from '@core-attention/runtime'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
@@ -44,6 +44,14 @@ const BASIC_KEYS = [
 ] as const
 
 const MAX_TRACKED_SESSIONS = 256
+/** Safe upper bounds for implicit (unset) DSH BasicCompactionEngine budgets
+ * so 128K/64K models never trip `contextWindow - headroomTokens <= 0`. */
+const IMPLICIT_HEADROOM_CAP = 32768
+const IMPLICIT_MAX_TOKENS_CAP = 16384
+
+function positiveFinite(value: unknown): number | undefined {
+	return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
@@ -101,6 +109,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 	private readonly _debugLog: DebugLog
 	private readonly _updateChecker: UpdateChecker
 	private readonly _sessions = new Map<string, { session: DshSession; lastSeen: number }>()
+	private readonly _modelWindows = new Map<string, ModelWindowInfo>()
 
 	constructor(ctx: DshContext, config: Record<string, unknown> = {}, env: Record<string, string | undefined> = process.env) {
 		const rawConfig = (config ?? {}) as Record<string, unknown>
@@ -110,8 +119,16 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		for (const key of BASIC_KEYS) {
 			if (resolvedConfig[key] !== undefined) basic[key] = resolvedConfig[key]
 		}
-		basic.maxTokens = settings.budget.maxTokens
-		basic.headroomTokens = settings.budget.headroomTokens
+		// Cap implicit budgets safely so DSH BasicCompactionEngine never throws
+		// TargetPressureConfigError (`contextWindow - headroomTokens <= 0`) on
+		// smaller local models under the default ultra preset. Explicit user
+		// values pass through verbatim.
+		basic.maxTokens = settings.budget.explicit.maxTokens
+			? settings.budget.maxTokens
+			: Math.min(settings.budget.maxTokens, IMPLICIT_MAX_TOKENS_CAP)
+		basic.headroomTokens = settings.budget.explicit.headroomTokens
+			? settings.budget.headroomTokens
+			: Math.min(settings.budget.headroomTokens, IMPLICIT_HEADROOM_CAP)
 		if (settings.budget.explicit.thresholdRatio) basic.thresholdRatio = settings.budget.thresholdRatio
 		basic.auto = settings.plan.auto
 
@@ -362,6 +379,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			}
 			if (oldestKey !== undefined) {
 				this._sessions.delete(oldestKey)
+				this._modelWindows.delete(oldestKey)
 				// Bound per-session orchestrator state along with the session map.
 				try {
 					this.orchestrator.forgetSession(oldestKey)
@@ -401,7 +419,10 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		signal?: AbortSignal,
 	): Promise<CompactionResult | null> {
 		if (trigger === 'context-overflow') return super.compactIfNeeded(agent, trigger, signal)
-		if (agent?.session) this._trackSession(agent.session)
+		if (agent?.session) {
+			this._trackSession(agent.session)
+			await this._refreshModelWindow(agent.session, agent, signal)
+		}
 		const host = this._hostFor(agent.session, agent)
 		const committed = await this.orchestrator.handlePressure(host, signal)
 		return (committed?.raw as CompactionResult | undefined) ?? null
@@ -432,7 +453,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		const shadowedTokens = pending?.shadowedTokens ?? 0
 
 		const spanText = (input.messages ?? []).map(messageText).filter(Boolean).join('\n')
-		const local = this.orchestrator.tryLocalFold(spanText, shadowedTokens, tier, semanticLabel(semantic))
+		const local = this.orchestrator.tryLocalFold(spanText, shadowedTokens, tier, semanticLabel(semantic), sessionId)
 		if (local) {
 			if (agent?.session) this.orchestrator.recordLocalFold(sessionId)
 			return {
@@ -497,6 +518,7 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		const id = String(session.id)
 		this._sessions.delete(id)
 		this._pending.delete(id)
+		this._modelWindows.delete(id)
 		this._debugLog.record('session', { event: 'disposed' }, { sessionId: id })
 		this.orchestrator.forgetSession(id)
 	}
@@ -538,7 +560,66 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 				}
 			},
 			warn: (msg, err) => this._warn(msg, err),
+			modelWindow: () => this._modelWindowFor(session, agent),
 		})
+	}
+
+	/**
+	 * Resolve active model context-window metadata, fail-open at every step.
+	 * Prefers the synchronous DSH 0.4 `session.requestContext()` hook, then the
+	 * asynchronous cache populated in `compactIfNeeded` via `ctx.llm`.
+	 */
+	private _modelWindowFor(session: DshSession | undefined, _agent?: unknown): ModelWindowInfo | null {
+		if (!session) return null
+		try {
+			const rc = (session as unknown as { requestContext?: () => unknown }).requestContext
+			if (typeof rc === 'function') {
+				const context = rc.call(session)
+				const contextWindow = positiveFinite((context as { contextWindow?: unknown } | null | undefined)?.contextWindow)
+				const maxTokens = positiveFinite((context as { maxTokens?: unknown } | null | undefined)?.maxTokens)
+				if (contextWindow !== undefined) {
+					return maxTokens !== undefined ? { contextWindow, maxTokens } : { contextWindow }
+				}
+			}
+		} catch {
+			// Fail-open to the async cache below.
+		}
+		try {
+			return this._modelWindows.get(String(session.id)) ?? null
+		} catch {
+			return null
+		}
+	}
+
+	/**
+	 * Populate the per-session model-window cache from `ctx.llm.resolveModelInfo`
+	 * when `session.requestContext()` is unavailable (DSH 0.3 or first turn).
+	 * Fail-open: any error or missing data leaves the previous cache untouched.
+	 */
+	private async _refreshModelWindow(
+		session: DshSession | undefined,
+		agent?: unknown,
+		signal?: AbortSignal,
+	): Promise<void> {
+		if (!session) return
+		const raw = session as unknown as { requestContext?: unknown }
+		if (typeof raw.requestContext === 'function') return
+		const info = (agent as { modelInfo?: { provider?: unknown; model?: unknown; id?: unknown } } | undefined)?.modelInfo
+		const provider = typeof info?.provider === 'string' ? info.provider.trim() : ''
+		const model = typeof info?.model === 'string' ? info.model.trim() : typeof info?.id === 'string' ? info.id.trim() : ''
+		if (provider === '' || model === '') return
+		try {
+			const llm = (this.ctx as unknown as { llm?: { resolveModelInfo?: (p: string, m: string, s?: AbortSignal) => unknown } }).llm
+			if (typeof llm?.resolveModelInfo !== 'function') return
+			const resolved = await llm.resolveModelInfo(provider, model, signal)
+			const contextWindow = positiveFinite((resolved as { contextWindow?: unknown } | null | undefined)?.contextWindow)
+			if (contextWindow === undefined) return
+			const maxTokens = positiveFinite((resolved as { maxTokens?: unknown } | null | undefined)?.maxTokens)
+			const entry: ModelWindowInfo = maxTokens !== undefined ? { contextWindow, maxTokens } : { contextWindow }
+			this._modelWindows.set(String(session.id), entry)
+		} catch {
+			// Fail-open: missing metadata simply disables model-window clamping.
+		}
 	}
 
 	/**

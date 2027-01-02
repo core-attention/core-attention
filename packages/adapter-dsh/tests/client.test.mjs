@@ -65,7 +65,7 @@ import {
 
 test('client preset profiles mirror @core-attention/core PRESETS and documented caps', () => {
 	assert.deepEqual(PRESET_ORDER, ['tight', 'fusion', 'long', 'ultra'])
-	const expectedCaps = { tight: 45056, fusion: 90112, long: 172032, ultra: 245760 }
+	const expectedCaps = { tight: 45056, fusion: 90112, long: 163840, ultra: 245760 }
 	for (const name of PRESET_ORDER) {
 		const profile = PRESET_PROFILES[name]
 		const coreWindow = CORE_PRESETS[name].window
@@ -81,17 +81,17 @@ test('client preset profiles mirror @core-attention/core PRESETS and documented 
 test('format helpers match the prototype conventions', () => {
 	assert.equal(formatTokens(90112), '90K')
 	assert.equal(formatTokens(45056), '45K')
-	assert.equal(formatTokens(172032), '172K')
+	assert.equal(formatTokens(163840), '163K')
 	assert.equal(formatTokens(245760), '245K')
 	assert.equal(formatTokens(8192), '8K')
 	assert.equal(formatTokens(999), '999')
 	assert.equal(formatTokens(Number.NaN), '—')
 	assert.equal(formatInt(90112), '90,112')
 	assert.equal(formatKibTokens(106496), '104K')
-	assert.equal(formatPresetBreakdown(PRESET_PROFILES.tight.window), 'Core 4K · H 4K · M 4K · Work 32K')
-	assert.equal(formatPresetBreakdown(PRESET_PROFILES.fusion.window), 'Core 8K · H 8K · M 8K · Work 64K')
-	assert.equal(formatPresetBreakdown(PRESET_PROFILES.long.window), 'Core 16K · H 32K · M 16K · Work 104K')
-	assert.equal(formatPresetBreakdown(PRESET_PROFILES.ultra.window), 'Core 32K · H 32K · M 16K · Work 160K')
+	assert.equal(formatPresetBreakdown(PRESET_PROFILES.tight.window), 'Core 2K · H 4K · M 6K · Work 32K')
+	assert.equal(formatPresetBreakdown(PRESET_PROFILES.fusion.window), 'Core 4K · H 8K · M 12K · Work 64K')
+	assert.equal(formatPresetBreakdown(PRESET_PROFILES.long.window), 'Core 8K · H 16K · M 16K · L 16K · Work 104K')
+	assert.equal(formatPresetBreakdown(PRESET_PROFILES.ultra.window), 'Core 8K · H 24K · M 24K · L 24K · Work 160K')
 	assert.equal(formatBytes(0), '0 B')
 	assert.equal(formatBytes(1024), '1 KB')
 	assert.equal(formatBytes(2457600), '2.3 MB')
@@ -117,8 +117,8 @@ test('normalizeSettings fills DSH patch/core defaults from an empty config value
 	const { draft, settingsMode, rawPreset } = normalizeSettings({})
 	assert.equal(settingsMode, 'simple')
 	assert.equal(rawPreset, null)
-	assert.equal(draft.preset, 'fusion')
-	assert.deepEqual(draft.window, PRESET_PROFILES.fusion.window)
+	assert.equal(draft.preset, 'ultra')
+	assert.deepEqual(draft.window, PRESET_PROFILES.ultra.window)
 	assert.equal(draft.observeOnly, false)
 	assert.equal(draft.auto, true)
 	assert.equal(draft.localFold, true)
@@ -139,7 +139,7 @@ test('normalizeSettings fills DSH patch/core defaults from an empty config value
 	assert.deepEqual(draft.guards, {
 		minPrefixTokens: 0,
 		retainTailTokens: 8192,
-		stopLineTokens: 131072,
+		stopLineTokens: 0,
 		protectReasoningPrefix: true,
 	})
 	assert.deepEqual(draft.offload, {
@@ -182,17 +182,17 @@ test('normalizeSettings fills DSH patch/core defaults from an empty config value
 
 test('normalizeSettings maps legacy preset observe and keeps explicit observeOnly precedence', () => {
 	const legacy = normalizeSettings({ preset: 'observe' })
-	assert.equal(legacy.draft.preset, 'fusion')
+	assert.equal(legacy.draft.preset, 'ultra')
 	assert.equal(legacy.draft.observeOnly, true)
 	assert.equal(legacy.rawPreset, 'observe')
 
 	const explicit = normalizeSettings({ preset: 'observe', observeOnly: false })
-	assert.equal(explicit.draft.preset, 'fusion')
+	assert.equal(explicit.draft.preset, 'ultra')
 	assert.equal(explicit.draft.observeOnly, false)
 	assert.equal(explicit.rawPreset, 'observe')
 
 	const unknown = normalizeSettings({ preset: 'nope' })
-	assert.equal(unknown.draft.preset, 'fusion')
+	assert.equal(unknown.draft.preset, 'ultra')
 	assert.equal(unknown.rawPreset, 'nope')
 })
 
@@ -650,7 +650,7 @@ test('buildSettingsOps handles preset switching, custom windows, restore and leg
 		rawValue: { preset: 'observe' },
 	})
 	assert.deepEqual(legacyOps, [
-		{ op: 'set', path: ['preset'], value: 'fusion' },
+		{ op: 'set', path: ['preset'], value: 'ultra' },
 		{ op: 'set', path: ['auto'], value: false },
 		{ op: 'set', path: ['observeOnly'], value: true },
 	])
@@ -660,7 +660,7 @@ test('buildSettingsOps handles preset switching, custom windows, restore and leg
 	assert.deepEqual(
 		buildSettingsOps({ baseline: legacy.draft, draft: legacyOffDraft, rawValue: { preset: 'observe' } }),
 		[
-			{ op: 'set', path: ['preset'], value: 'fusion' },
+			{ op: 'set', path: ['preset'], value: 'ultra' },
 			{ op: 'set', path: ['observeOnly'], value: false },
 		],
 	)
@@ -671,7 +671,7 @@ test('buildSettingsOps handles preset switching, custom windows, restore and leg
 	assert.deepEqual(
 		buildSettingsOps({ baseline: unknown.draft, draft: unknownDraft, rawValue: { preset: 'turbo' } }),
 		[
-			{ op: 'set', path: ['preset'], value: 'fusion' },
+			{ op: 'set', path: ['preset'], value: 'ultra' },
 			{ op: 'set', path: ['auto'], value: false },
 		],
 	)

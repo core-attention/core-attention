@@ -53,7 +53,7 @@ export function configSchema(extra: Record<string, any> = {}): unknown {
 		allowHeavySelfMerge: field(z.boolean(), 'Allow HEAVY tier summaries to merge with adjacent HEAVY summaries.'),
 		auto: field(z.boolean(), 'Enable automatic pressure compaction.'),
 		localFold: field(z.boolean(), 'Enable zero-LLM local extractive folding for log-like spans.'),
-		preset: field(z.string(), 'Window budget profile: tight (45K) | fusion (90K, default) | long (172K) | ultra (245K).'),
+		preset: field(z.string(), 'Window budget profile: tight (45K) | fusion (90K) | long (160K) | ultra (245K, default, auto-clamps on smaller models).'),
 		observeOnly: field(
 			z.boolean(),
 			'Observe-only mode: record window and decisions without compacting, offloading, or injecting recall (legacy preset "observe" maps here).',
@@ -62,7 +62,7 @@ export function configSchema(extra: Record<string, any> = {}): unknown {
 			z.object({
 				minPrefixTokens: field(z.number(), 'Hard-guard: never compact spans that would cut into this leading token prefix.'),
 				retainTailTokens: field(z.number(), 'Hard-guard: always retain at least this many trailing work tokens.'),
-				stopLineTokens: field(z.number(), 'Emergency stop-line token count that bypasses under-budget gates (0 disables).'),
+				stopLineTokens: field(z.number(), 'Emergency stop-line token count that bypasses under-budget gates (0 = auto-derived from model window).'),
 				protectReasoningPrefix: field(z.boolean(), 'Protect signed/encrypted reasoning/thinking blocks from compaction.'),
 			}),
 			'Hard safety guards evaluated before every transition.',

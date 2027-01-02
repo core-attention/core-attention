@@ -10,6 +10,7 @@ import type {
 	CanonicalEvent,
 	ClassifiedNode,
 	HarnessHostPort,
+	ModelWindowInfo,
 	SessionLogPort,
 	SpanCommitRequest,
 	SpanCommitResult,
@@ -35,11 +36,22 @@ export class MockHarnessHost implements HarnessHostPort {
 	readonly warnings: string[] = []
 	failNextCommit: Error | null = null
 	summaryShrinkRatio = 0.25
+	modelWindowInfo: ModelWindowInfo | null = null
+	modelWindowError: Error | null = null
+	shouldRejectModelWindow = false
 
-	constructor(options: { sessionId?: string; origin?: string; cwd?: string } = {}) {
+	constructor(options: { sessionId?: string; origin?: string; cwd?: string; modelWindow?: ModelWindowInfo | null } = {}) {
 		this.sessionId = options.sessionId ?? 'mock-session-1'
 		this.origin = options.origin ?? 'subagent'
 		this.cwd = options.cwd ?? '/workspace/app'
+		this.modelWindowInfo = options.modelWindow ?? null
+	}
+
+	modelWindow(): ModelWindowInfo | null {
+		if (this.shouldRejectModelWindow) {
+			throw this.modelWindowError ?? new Error('model window unavailable')
+		}
+		return this.modelWindowInfo
 	}
 
 	get log(): SessionLogPort {

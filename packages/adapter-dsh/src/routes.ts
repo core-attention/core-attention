@@ -321,7 +321,12 @@ export function createRouteHandlers(deps: HostRouteDeps): Record<string, RouteHa
 		const orchestrator = deps.orchestrator
 		const snapshot = deps.snapshotSession(session)
 		const overridePreset = orchestrator.getSessionPreset(sessionId)
-		const effectivePreset = orchestrator.effectivePresetFor(sessionId)
+		const effectivePreset =
+			typeof snapshot.effectivePreset === 'string' && snapshot.effectivePreset.trim() !== ''
+				? snapshot.effectivePreset
+				: orchestrator.effectivePresetFor(sessionId)
+		const clampedFrom = snapshot.clampedFrom ?? null
+		const modelContextWindow = snapshot.modelContextWindow ?? null
 		return okResponse({
 			sessionId,
 			available: true,
@@ -337,6 +342,8 @@ export function createRouteHandlers(deps: HostRouteDeps): Record<string, RouteHa
 			frozen: orchestrator.isSessionFrozen(sessionId),
 			overridePreset,
 			effectivePreset,
+			clampedFrom,
+			modelContextWindow,
 			coreMemory: readCoreMemoryPreview(orchestrator, session),
 		})
 	}

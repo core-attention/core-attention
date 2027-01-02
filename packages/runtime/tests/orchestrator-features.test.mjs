@@ -119,6 +119,7 @@ test('orchestrator emits window/decision/transition/offload/recall debug records
 			minViableShadowTokens: 1,
 			mergeFloorTokens: 1,
 			localFold: false,
+			guards: { retainTailTokens: 0 },
 			recall: { enabled: true, injectTopK: 1, maxBlockTokens: 200 },
 			offload: { enabled: true, thresholdTokens: 50, errorThresholdTokens: 50 },
 			debug: {
@@ -221,6 +222,7 @@ test('session freeze skips handlePressure entirely and can be resumed', async ()
 			maxTransitionsPerCall: 1,
 			minShrinkRatio: 0,
 			minViableShadowTokens: 1,
+			guards: { retainTailTokens: 0 },
 			recall: { enabled: true, injectTopK: 1 },
 			offload: { enabled: true, thresholdTokens: 50 },
 		},
@@ -264,30 +266,38 @@ test('temporary preset overrides only the target session and clears back to glob
 	const s2 = makeHost({ sessionId: 'sess-p2', events: [], surface: [] })
 
 	const before = orchestrator.windowSnapshot(s1)
-	assert.equal(before.cap, 90112)
+	assert.equal(before.cap, 245760)
+	assert.equal(before.effectivePreset, 'ultra')
+	assert.equal(before.clampedFrom, null)
+	assert.equal(before.modelContextWindow, null)
 
 	orchestrator.windowFor('sess-p1').stats.demotions = 4
 	orchestrator.setSessionPreset('sess-p1', 'tight')
 	assert.equal(orchestrator.getSessionPreset('sess-p1'), 'tight')
 	assert.equal(orchestrator.effectivePresetFor('sess-p1'), 'tight')
-	assert.equal(orchestrator.effectivePresetFor('sess-p2'), 'fusion')
+	assert.equal(orchestrator.effectivePresetFor('sess-p2'), 'ultra')
 
 	assert.equal(orchestrator.windowSnapshot(s1).cap, 45056)
-	assert.equal(orchestrator.windowSnapshot(s2).cap, 90112, 'other sessions keep the global plan')
+	assert.equal(orchestrator.windowSnapshot(s1).effectivePreset, 'tight')
+	assert.equal(orchestrator.windowSnapshot(s2).cap, 245760, 'other sessions keep the global plan')
 	assert.equal(orchestrator.windowFor('sess-p1').stats.demotions, 4, 'stats survive preset override')
 
-	orchestrator.setSessionPreset('sess-p1', 'ultra')
-	assert.equal(orchestrator.windowSnapshot(s1).cap, 245760)
+	orchestrator.setSessionPreset('sess-p1', 'fusion')
+	assert.equal(orchestrator.windowSnapshot(s1).cap, 90112)
+	assert.equal(orchestrator.windowSnapshot(s1).effectivePreset, 'fusion')
 	assert.equal(orchestrator.windowFor('sess-p1').stats.demotions, 4)
+
+	orchestrator.setSessionPreset('sess-p1', 'long')
+	assert.equal(orchestrator.windowSnapshot(s1).cap, 163840)
 
 	orchestrator.setSessionPreset('sess-p1', 'observe')
 	assert.equal(orchestrator.effectiveSettingsFor('sess-p1').observeOnly, true)
-	assert.equal(orchestrator.windowSnapshot(s1).cap, 90112)
+	assert.equal(orchestrator.windowSnapshot(s1).cap, 245760)
 
 	orchestrator.setSessionPreset('sess-p1', null)
 	assert.equal(orchestrator.getSessionPreset('sess-p1'), null)
 	assert.equal(orchestrator.effectiveSettingsFor('sess-p1').observeOnly, false)
-	assert.equal(orchestrator.windowSnapshot(s1).cap, 90112)
+	assert.equal(orchestrator.windowSnapshot(s1).cap, 245760)
 
 	assert.throws(() => orchestrator.setSessionPreset('sess-p1', 'nope'), RangeError)
 	assert.throws(() => orchestrator.setSessionPreset('', 'tight'), RangeError)

@@ -187,6 +187,26 @@ export class LogIndex {
 	}
 
 	/**
+	 * Synchronously index newly appended events, then kick off a fire-and-forget
+	 * background warm-up (e.g. embedding pre-computation) when the retriever
+	 * supports it. Never throws synchronously and never leaves an unhandled
+	 * rejection behind.
+	 */
+	warm(log: SessionLogPort): void {
+		const state = this.ensure(log)
+		if (typeof state.index.warm === 'function') {
+			try {
+				const pending = state.index.warm()
+				if (isThenable(pending)) {
+					void Promise.resolve(pending).catch(() => {})
+				}
+			} catch {
+				// Warm-up is best-effort and must never fail the caller.
+			}
+		}
+	}
+
+	/**
 	 * Await-aware counterpart to {@link ensure}. Indexes every newly appended
 	 * event, awaiting each `add` in order when the retriever is asynchronous.
 	 */

@@ -167,7 +167,7 @@ test('/session-status reports snapshot, freeze/preset state, and truncated core 
 	assert.equal(value.available, true)
 	assert.equal(typeof value.asOf, 'number')
 	assert.equal(value.total, 5000)
-	assert.equal(value.cap, 90112)
+	assert.equal(value.cap, 245760)
 	assert.equal(value.overBudget, false)
 	assert.equal(typeof value.tiers, 'object')
 	assert.equal(typeof value.transitions, 'object')
@@ -175,7 +175,9 @@ test('/session-status reports snapshot, freeze/preset state, and truncated core 
 	assert.equal(value.saturated, false)
 	assert.equal(value.frozen, false)
 	assert.equal(value.overridePreset, null)
-	assert.equal(value.effectivePreset, 'fusion')
+	assert.equal(value.effectivePreset, 'ultra')
+	assert.equal(value.clampedFrom, null)
+	assert.equal(value.modelContextWindow, null)
 	assert.equal(value.coreMemory.length, 600)
 	assert.ok(value.coreMemory.startsWith('MMMM'))
 
@@ -233,9 +235,9 @@ test('/session-control freezes/unfreezes and sets/clears a temporary preset', as
 		action: 'clear-preset',
 	})
 	assert.equal(clear.body.value.overridePreset, null)
-	assert.equal(clear.body.value.effectivePreset, 'fusion')
+	assert.equal(clear.body.value.effectivePreset, 'ultra')
 	const statusCleared = await post(handlers[ROUTE_PATHS.sessionStatus], { sessionId: 'sess-1' })
-	assert.equal(statusCleared.body.value.cap, 90112)
+	assert.equal(statusCleared.body.value.cap, 245760)
 
 	const badAction = await post(handlers[ROUTE_PATHS.sessionControl], { sessionId: 'sess-1', action: 'explode' })
 	assert.equal(badAction.status, 400)

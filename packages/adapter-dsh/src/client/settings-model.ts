@@ -37,7 +37,7 @@ export const WINDOW_KEYS: readonly (keyof WindowBudget)[] = Object.freeze([
 ])
 
 export const PRESET_ORDER: readonly BudgetPresetName[] = Object.freeze(['tight', 'fusion', 'long', 'ultra'])
-export const DEFAULT_PRESET: BudgetPresetName = 'fusion'
+export const DEFAULT_PRESET: BudgetPresetName = 'ultra'
 
 export interface PresetProfile {
 	readonly name: BudgetPresetName
@@ -55,10 +55,10 @@ function presetProfile(name: BudgetPresetName, window: WindowBudget): PresetProf
 
 /** Complete window budget profiles (mirrors `@core-attention/core` PRESETS). */
 export const PRESET_PROFILES: Readonly<Record<BudgetPresetName, PresetProfile>> = Object.freeze({
-	tight: presetProfile('tight', { coreMemory: 4096, heavy: 4096, mid: 4096, light: 0, work: 32768 }),
-	fusion: presetProfile('fusion', { coreMemory: 8192, heavy: 8192, mid: 8192, light: 0, work: 65536 }),
-	long: presetProfile('long', { coreMemory: 16384, heavy: 32768, mid: 16384, light: 0, work: 106496 }),
-	ultra: presetProfile('ultra', { coreMemory: 32768, heavy: 32768, mid: 16384, light: 0, work: 163840 }),
+	tight: presetProfile('tight', { coreMemory: 2048, heavy: 4096, mid: 6144, light: 0, work: 32768 }),
+	fusion: presetProfile('fusion', { coreMemory: 4096, heavy: 8192, mid: 12288, light: 0, work: 65536 }),
+	long: presetProfile('long', { coreMemory: 8192, heavy: 16384, mid: 16384, light: 16384, work: 106496 }),
+	ultra: presetProfile('ultra', { coreMemory: 8192, heavy: 24576, mid: 24576, light: 24576, work: 163840 }),
 })
 
 export const DEFAULT_DEBUG_EVENTS: readonly string[] = Object.freeze([
@@ -262,7 +262,7 @@ export function createDefaultDraft(): SettingsDraft {
 		guards: {
 			minPrefixTokens: 0,
 			retainTailTokens: 8192,
-			stopLineTokens: 131072,
+			stopLineTokens: 0,
 			protectReasoningPrefix: true,
 		},
 		offload: {
@@ -462,7 +462,7 @@ export function normalizeSettings(value: unknown): NormalizedSettings {
 		guards: {
 			minPrefixTokens: nonNegativeOr(guardsRaw.minPrefixTokens, 0),
 			retainTailTokens: nonNegativeOr(guardsRaw.retainTailTokens, 8192),
-			stopLineTokens: nonNegativeOr(guardsRaw.stopLineTokens, 131072),
+			stopLineTokens: nonNegativeOr(guardsRaw.stopLineTokens, 0),
 			protectReasoningPrefix: booleanOr(guardsRaw.protectReasoningPrefix, true),
 		},
 		offload: {

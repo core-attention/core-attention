@@ -198,3 +198,136 @@ export function extractFactAnchors(texts: readonly string[], maxTokens = 512): s
 	kept.sort((a, b) => a.order - b.order)
 	return kept.map((item) => item.line).join('\n')
 }
+
+// ------------------------------------------------- embedding distillation
+
+const DISTILL_HEAD_CHARS = 240
+const DISTILL_TAIL_CHARS = 240
+const DISTILL_MAX_LINE_CHARS = 360
+
+const DISTILL_SIGNAL = new RegExp(
+	[
+		'\\b(error|exception|failed|failure|fatal|panic|crash|postmortem|warning|warn|warned)\\b',
+		'\\b(timeout|timed out|denied|refused|oom|corrupt|invalid|mismatch|deadlock|retry)\\b',
+		'\\b(cause|root cause|conclusion|summary|decision|invariant|constraint|fix|fixed|resolved)\\b',
+		'\\b(note|todo|fixme|known issue)\\b',
+		'错误|异常|失败|警告|根因|结论|决策|约束|修复|超时',
+		'Postmortem',
+	].join('|'),
+	'i',
+)
+
+const DISTILL_STRUCTURAL = /^(#{1,6}\s|-{3,}|={3,}|\*{3,}|\[[A-Z][^\]]+\]|Stage\s+\d|Chapter\s+\d|\d+\.\s)/
+
+function clipDistillLine(line: string, maxChars: number): string {
+	if (line.length <= maxChars) return line
+	if (maxChars <= 1) return line.slice(0, Math.max(0, maxChars))
+	return `${line.slice(0, Math.max(0, maxChars - 1))}…`
+}
+
+/**
+ * Distill oversized text to at most `maxChars` characters while keeping rare,
+ * prose, structural, and diagnostic signals (the "needles" of a long output).
+ *
+ * Short text (`text.length <= maxChars`) is returned verbatim; oversized text
+ * keeps a compact head slice plus a compact tail slice and the highest-scoring
+ * unique representative lines in their original document order. Deterministic
+ * and allocation-bounded: zero randomness, zero I/O.
+ */
+export function distillForEmbedding(text: string | null | undefined, maxChars = 4096): string {
+	if (!text) return ''
+	const limit = Number.isFinite(maxChars) ? Math.max(0, Math.floor(maxChars)) : 4096
+	if (text.length <= limit) return text
+	if (limit === 0) return ''
+
+	const rawLines = text.split(/\r?\n/)
+	const lines: string[] = []
+	const linePositions: number[] = []
+	let cursor = 0
+	for (const raw of rawLines) {
+		const trimmed = raw.trim()
+		if (trimmed) {
+			lines.push(trimmed)
+			linePositions.push(cursor)
+		}
+		cursor += raw.length + 1
+	}
+
+	const headBudget = Math.min(DISTILL_HEAD_CHARS, Math.floor(limit * 0.25))
+	const tailBudget = Math.min(DISTILL_TAIL_CHARS, Math.floor(limit * 0.25))
+	const head = clipDistillLine(text.slice(0, headBudget), headBudget)
+	let tailStart = Math.max(head.length, text.length - tailBudget)
+	if (tailStart < text.length && /[\uD800-\uDBFF]/.test(text[tailStart - 1] ?? '')) tailStart += 1
+	let tail = text.slice(tailStart).trim()
+	const maxTailChars = Math.max(0, limit - head.length - 1)
+	if (tail.length > maxTailChars) tail = tail.slice(tail.length - maxTailChars)
+	if (tail === head) tail = ''
+
+	// Group lines by template key; count frequencies and retain one representative.
+	const groups = new Map<string, { count: number; firstIndex: number; representative: string }>()
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i]
+		const key = isLogLike(line)
+			? `${templateKey(line)}::${Math.min(6, Math.floor(line.length / 40))}`
+			: line
+		const existing = groups.get(key)
+		if (existing) {
+			existing.count += 1
+			if (DISTILL_SIGNAL.test(line) && !DISTILL_SIGNAL.test(existing.representative)) {
+				existing.representative = line
+			}
+		} else {
+			groups.set(key, { count: 1, firstIndex: i, representative: line })
+		}
+	}
+
+	const candidates: { position: number; line: string; score: number }[] = []
+	for (const group of groups.values()) {
+		const line = group.representative
+		const rarity = 1 / group.count
+		const prose = isLogLike(line) ? 0 : 1
+		const signalCount = (line.match(new RegExp(DISTILL_SIGNAL.source, 'gi')) ?? []).length
+		const needle = NEEDLE_LINE.test(line) ? 1 : 0
+		const structural = DISTILL_STRUCTURAL.test(line) ? 1 : 0
+		const lengthBonus = Math.min(0.35, line.length / 600)
+		const firstBonus = group.firstIndex === 0 || group.firstIndex === lines.length - 1 ? 0.2 : 0
+		const score =
+			rarity * 4 +
+			prose * 3 +
+			signalCount * 2.5 +
+			needle * 0.6 +
+			structural * 0.8 +
+			lengthBonus +
+			firstBonus
+		candidates.push({ position: linePositions[group.firstIndex] ?? group.firstIndex, line, score })
+	}
+
+	const ranked = [...candidates].sort((a, b) => b.score - a.score || a.position - b.position)
+
+	// Account head + tail first so middle picks can never push them out.
+	let used = head.length
+	if (tail) used += 1 + tail.length
+
+	const chosen: { position: number; line: string }[] = []
+	const seen = new Set<string>()
+	for (const candidate of ranked) {
+		if (chosen.length >= 512) break
+		const line = candidate.line
+		if (seen.has(line)) continue
+		if (head.includes(line) || (tail && tail.includes(line))) continue
+		const remaining = limit - used - 1 // one newline separator
+		if (remaining <= 0) break
+		const clipped = clipDistillLine(line, Math.min(DISTILL_MAX_LINE_CHARS, remaining))
+		if (!clipped) continue
+		if (clipped.length > remaining) continue
+		seen.add(line)
+		chosen.push({ position: candidate.position, line: clipped })
+		used += 1 + clipped.length
+	}
+
+	chosen.sort((a, b) => a.position - b.position)
+	const outputParts = [head, ...chosen.map((item) => item.line)]
+	if (tail) outputParts.push(tail)
+	const output = outputParts.join('\n')
+	return output.length <= limit ? output : output.slice(0, limit)
+}

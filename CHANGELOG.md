@@ -2,6 +2,23 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.4.0] - 2027-01-02
+
+### Sustainable Progressive-Forgetting LOD Pyramid & New KV Presets
+- **Default preset switched to `ultra` (245,760 tokens)** with revised 4-tier KV ratios designed for continuous long-running sessions: `tight` 45K (local 32K–64K, 2-tier), `fusion` 90K (128K, 2-tier), `long` 164K (256K, full 3-tier LOD with 16K `LIGHT`), and `ultra` 245K (512K–1M+, full 3-tier LOD with 24K `LIGHT`).
+- **Model-window-aware auto-clamping (`resolveEffectiveWindow`)**: automatically clamps `ultra` down to `long` (256K), `fusion` (128K), `tight` (64K), or proportional scaling (`<= 32K`) when running smaller/local models, and dynamically derives `stopLineTokens` when set to `0` (auto).
+- **Budget-driven progressive LOD & bounded steady-state `HEAVY`**: `planNextTransition` now merges each tier only when that tier exceeds its own budget (or total window is over cap), with `allowHeavySelfMerge: true` by default so unbounded sessions converge to a bounded steady state while keeping `LIGHT`/`MID` warm.
+
+### Runtime Hardening & P0 Local-Fold Fix
+- **Fixed P0 `tryLocalFold` cap/budget mismatch**: computes the shrink budget over `max(shadowedTokens, estimateTokens(text))` first and caps `extractiveFold` to `min(lightLocalCapTokens, budget)`, eliminating unnecessary LLM summary fallbacks near budget boundaries.
+- **Per-turn consecutive rejection pause**: pauses non-emergency compaction for the remainder of the turn after 2 consecutive guard/commit rejections (`turn-rejection-paused`), resetting at turn idle while keeping emergency stop-line braking unblocked.
+- **DSH 0.4 adapter safety & UI sync**: detects active model `contextWindow`/`maxTokens` via `session.requestContext()` / `ctx.llm.resolveModelInfo()`, safely caps derived `BasicCompactionEngine` headroom/maxTokens on smaller models, exposes `effectivePreset`/`clampedFrom`/`modelContextWindow` in `window_status` and the runtime status pill, and updates settings/i18n.
+
+### Async Background Pre-Embedding & Distilled Hybrid Recall
+- **Non-blocking `warm()` background pre-embedding**: `LogIndex.warm(log)` triggered on `observeStep` pre-embeds pending documents in the background sharing the single-flight `activeFlush` lock and circuit breaker.
+- **Dual-representation indexing (`distillForEmbedding`)**: BM25 keeps full raw text for 100% exact identifier/hex/path lookup, while the vector leg distills oversized repetitive logs (default `3072` chars) using inverse-template-frequency + prose/diagnostic salience — accelerating local `0.6B` MLX pre-embedding by ~100× while preserving buried semantic notes.
+- **BM25 tail-noise floor for RRF**: filters low-SNR partial-prefix BM25 tail noise (`< 25%` of top BM25 score) before RRF fusion so exact ID hits reliably rank #1 alongside cross-lingual semantic queries.
+
 ## [0.3.0] - 2027-01-02
 
 ### Recall Hygiene & Budget Convergence Fixes

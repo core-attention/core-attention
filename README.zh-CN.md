@@ -6,10 +6,21 @@
 
 Core Attention 将模型的上下文窗口视为**工作台（Workbench），而非归档库（Archive）**：
 
-- **窗口内有界 LOD 摘要金字塔**（`HEAVY` → `MID` → `LIGHT` → 逐字 `work`）：采用最旧优先（oldest-first）的 LSM 风格合并，最大程度保住云端与推理引擎的前缀 KV 缓存；支持零 LLM 消耗的抽取式本地折叠（`localFold`）及原始日志事实锚点防二次摘要衰减。
-- **会话日志全量无损归档与精确召回**：遗忘只是**降级（Downgrade）**，而非销毁。底层基于 Okapi BM25 × 时序/角色显著度（`search_history` / `read_history`），支持可选的开放 `/v1/embeddings` 向量混合召回（RRF 融合，故障自动无损降级回 BM25）与签名去重 Channel-1 自动注入。
+- **窗口内有界 LOD 摘要金字塔**（`HEAVY` → `MID` → `LIGHT` → 逐字 `work`）：采用最旧优先（oldest-first）的 LSM 风格合并，最大程度保住云端与推理引擎的前缀 KV 缓存；支持按模型上下文窗口自动降档（1M 用 `ultra`，128K 自动降为 `fusion`，64K 自动降为 `tight`）、零 LLM 消耗的抽取式本地折叠（`localFold`）及原始日志事实锚点防二次摘要衰减。
+- **会话日志全量无损归档与精确召回**：遗忘只是**降级（Downgrade）**，而非销毁。底层基于 Okapi BM25 × 时序/角色显著度（`search_history` / `read_history`），支持可选的开放 `/v1/embeddings` 向量混合召回（RRF 融合、超长文档蒸馏后嵌入、故障自动无损降级回 BM25）与签名去重 Channel-1 自动注入。
 - **确定性收敛与安全护栏**：迟滞增长阈值（`growthFloorTokens`）、饱和/无效门控、单轮迁移预算、前缀/尾部硬保护、超大工具输出入站卸载（Ingress Offloading）及不可信内容信任边界包裹。
 - **任务计划感知的语义压缩**：`update_task_plan` 记录 主线目标 → 章节 → 小节 的计划；token 压力下压缩保持 oldest-first，优先以“已完成的大章节”（其次已完成小节）作为带 outcome 的整体单元并打上章节/小节标签，非紧急时不切割进行中小节；无计划时回退普通压力压缩。
+
+## 窗口预算预设
+
+默认使用 `preset: ultra`：面向 512K–1M+ 现代云模型，并在本地小窗口模型上**自动降档**（128K 降为 `fusion`，64K 降为 `tight`），依据供应商上报的模型上下文窗口（DSH 0.4 `requestContext()`，回退 `ctx.llm.resolveModelInfo`）动态计算停止线并按预设保留尾部窗口。
+
+| 预设 | 总上限 | Core Memory | HEAVY | MID | LIGHT | Work | 目标模型 |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `tight` | 45,056 | 2,048 | 4,096 | 6,144 | 0 | 32,768 | 本地 64K 小窗口 |
+| `fusion` | 90,112 | 4,096 | 8,192 | 12,288 | 0 | 65,536 | 128K 平衡档 |
+| `long` | 163,840 | 8,192 | 16,384 | 16,384 | 16,384 | 106,496 | 200K–256K 三层渐进遗忘 |
+| `ultra`（默认） | 245,760 | 8,192 | 24,576 | 24,576 | 24,576 | 163,840 | 512K–1M+ 永续演化 |
 
 > 实测对比数据（`pilot24` 128K、`smoke_clean` 318K、`ultra_clean` 1.8M、跨语言 ZH→EN 与本机 oMLX `Qwen3-Embedding-0.6B` / `4B` 对比）见评测仓：[core-attention/benchmarks](https://github.com/core-attention/benchmarks)（[中文说明](https://github.com/core-attention/benchmarks/blob/main/README.zh-CN.md)）。
 
@@ -83,7 +94,7 @@ dsh --profile core-attention-dev \
 
 ### 可选混合语义召回（BM25 + `/v1/embeddings`）
 
-`search_history` 默认采用**零配置纯 BM25**，无需联网或部署额外服务。如需增强跨语言（如中文搜英文日志）与近义词语义召回，可在 `cordis.patch.yml` 中开启 `recall.embedding`（或通过 `CORE_ATTENTION_EMBEDDING_*` 环境变量覆盖）。任何 OpenAI 兼容 `/v1/embeddings` 接口均可接入，服务不可用或超时时自动无损降级回 BM25：
+`search_history` 默认采用**零配置纯 BM25**，无需联网或部署额外服务。如需增强跨语言（如中文搜英文日志）与近义词语义召回，可在 `cordis.patch.yml` 中开启 `recall.embedding`（或通过 `CORE_ATTENTION_EMBEDDING_*` 环境变量覆盖）。任何 OpenAI 兼容 `/v1/embeddings` 接口均可接入，服务不可用或超时时自动无损降级回 BM25；超长文档在嵌入前自动蒸馏（默认开启 `CORE_ATTENTION_EMBEDDING_DISTILL=true`，`CORE_ATTENTION_EMBEDDING_MAX_EMBEDDING_CHARS` 可调每题字符预算），后台预热 `warm()` 为异步 fire-and-forget 且严格 fail-open：
 
 ```yaml
 # 本机 Apple Silicon oMLX / Ollama / llama.cpp（推荐 Qwen3-Embedding-0.6B）

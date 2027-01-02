@@ -327,6 +327,19 @@ export function StatusPopover({
 	const canOpenSettings = typeof host.canOpenBundle === 'function' ? host.canOpenBundle() : true
 	const preview = coreMemoryPreview(view?.coreMemory)
 	const errorText = error !== null ? errorMessage(error, t) : null
+	const clampedText =
+		view !== null && view.clampedFrom !== null
+			? view.modelContextWindow !== null && view.modelContextWindow > 0
+				? t('popover.clamped.hint', {
+						from: presetLabel(view.clampedFrom, t),
+						to: presetLabel(view.effectivePreset, t),
+						window: formatCompactTokens(view.modelContextWindow),
+					})
+				: t('popover.clamped.hintNoWindow', {
+						from: presetLabel(view.clampedFrom, t),
+						to: presetLabel(view.effectivePreset, t),
+					})
+			: null
 
 	const style: CSSProperties =
 		position === null
@@ -431,6 +444,11 @@ export function StatusPopover({
 							<div className="ca-pop-overbudget">
 								<WarnIcon size={12} />
 								<span>{t('popover.overBudget')}</span>
+							</div>
+						) : null}
+						{clampedText !== null ? (
+							<div className="ca-pop-clamped" role="status">
+								<span>{clampedText}</span>
 							</div>
 						) : null}
 						{view.segments.length > 0 ? (
@@ -574,6 +592,7 @@ export function StatusPopover({
 									>
 										<option value="">{followGlobalLabel}</option>
 										<option value="tight">{t('popover.preset.tight')}</option>
+										<option value="fusion">{t('popover.preset.fusion')}</option>
 										<option value="long">{t('popover.preset.long')}</option>
 										<option value="ultra">{t('popover.preset.ultra')}</option>
 									</select>

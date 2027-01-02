@@ -40,6 +40,14 @@ declare module '@deepseek-ai/dsh-llm' {
 		isError?: boolean
 		[key: string]: unknown
 	}
+	export interface ResolvedModelInfo {
+		contextWindow?: number
+		maxTokens?: number
+		[key: string]: unknown
+	}
+	export interface LlmService {
+		resolveModelInfo?(provider: string, model: string, signal?: AbortSignal): Promise<ResolvedModelInfo | null> | ResolvedModelInfo | null
+	}
 	export function createUserMessage(input: { content: TextBlock[]; source?: unknown }): unknown
 	export function freezeMessage<T extends Message>(message: T): T
 }
