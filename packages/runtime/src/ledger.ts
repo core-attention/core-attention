@@ -134,6 +134,7 @@ export class Ledger {
 			fromTokens: transition.fromTok,
 			fromCount: transition.fromCount,
 			shadowedTokens: result?.shadowedTokenCount ?? null,
+			...(transition.semantic ? { semantic: transition.semantic } : {}),
 		})
 	}
 

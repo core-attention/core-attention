@@ -16,7 +16,13 @@ import { describeField, unwrapConfig, volatileField } from './config-utils.js'
 import { configSchema } from './config-schema.js'
 import { DshSessionLogPort } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
-import { readHistoryTool, searchHistoryTool, updateCoreMemoryTool, windowStatusTool } from './dsh-tools.js'
+import {
+	readHistoryTool,
+	searchHistoryTool,
+	updateCoreMemoryTool,
+	updateTaskPlanTool,
+	windowStatusTool,
+} from './dsh-tools.js'
 import type { ToolObserver } from './dsh-tools.js'
 import CoreAttentionDshEngine from './engine.js'
 
@@ -33,6 +39,7 @@ class CoreAttentionPlugin extends CoreAttentionDshEngine {
 	constructor(ctx: DshContext, config: Record<string, unknown> = {}) {
 		super(ctx, config)
 		const onDebug: ToolObserver = (event) => this._recordToolEvent(event)
+		this._registerTaskPlanTool(onDebug)
 		this._registerRecallTools(config, onDebug)
 		this._registerProtocol(ctx)
 
@@ -47,6 +54,10 @@ class CoreAttentionPlugin extends CoreAttentionDshEngine {
 				`preset=${settings.preset}, observeOnly=${String(settings.observeOnly)}, ` +
 				`retriever=${this.retrieverMode}, debug=${settings.debug.enabled ? settings.debug.level : 'off'}`,
 		)
+	}
+
+	private _registerTaskPlanTool(onDebug: ToolObserver): void {
+		this._register(updateTaskPlanTool(this.orchestrator, { onDebug }))
 	}
 
 	private _registerRecallTools(config: Record<string, unknown>, onDebug: ToolObserver): void {

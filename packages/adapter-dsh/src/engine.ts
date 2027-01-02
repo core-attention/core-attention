@@ -9,7 +9,7 @@
  */
 
 import { resolveEmbeddingApiKey, resolveSettings, tagTier } from '@core-attention/core'
-import type { ResolvedSettings, SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
+import type { ResolvedSettings, SemanticAnchor, SpanCommitRequest, Tier, WindowSnapshot } from '@core-attention/core'
 import { AttentionOrchestrator, DebugLog } from '@core-attention/runtime'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
@@ -25,6 +25,7 @@ import type { ResolvedRetrieverFactory } from './dsh-retriever.js'
 import type { ToolDebugEvent } from './dsh-tools.js'
 import { registerHostRoutes } from './routes.js'
 import type { HostRouteDeps, RouteHostContext } from './routes.js'
+import { buildSemanticGroundingText, prefixSemanticLabel, semanticLabel } from './semantic-summary.js'
 import { summarizeSettings } from './settings-summary.js'
 import { readPackageVersion, UpdateChecker } from './update-checker.js'
 
@@ -46,6 +47,25 @@ const MAX_TRACKED_SESSIONS = 256
 
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error)
+}
+
+function semanticSummaryBlocks(
+	blocks: SummaryResult['summary'],
+	semantic: SemanticAnchor | undefined,
+): SummaryResult['summary'] {
+	if (!semantic) return blocks
+	const label = semanticLabel(semantic)
+	if (!label) return blocks
+	let applied = false
+	const out = blocks.map((block) => {
+		if (!applied && block && block.type === 'text' && typeof block.text === 'string') {
+			applied = true
+			return { ...block, text: prefixSemanticLabel(block.text, semantic) }
+		}
+		return block
+	})
+	if (!applied) return [{ type: 'text', text: label }, ...blocks]
+	return out
 }
 
 function embeddingSignature(embedding: ResolvedSettings['recall']['embedding']): string {
@@ -408,10 +428,11 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 		}
 
 		const tier: Tier = pending?.kind === 'transition' ? pending.tier : 'MID'
+		const semantic = pending?.kind === 'transition' ? pending.semantic : undefined
 		const shadowedTokens = pending?.shadowedTokens ?? 0
 
 		const spanText = (input.messages ?? []).map(messageText).filter(Boolean).join('\n')
-		const local = this.orchestrator.tryLocalFold(spanText, shadowedTokens, tier)
+		const local = this.orchestrator.tryLocalFold(spanText, shadowedTokens, tier, semanticLabel(semantic))
 		if (local) {
 			if (agent?.session) this.orchestrator.recordLocalFold(sessionId)
 			return {
@@ -423,7 +444,15 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			}
 		}
 
-		let effectiveInput = input
+		const groundingMessages: Message[] = []
+		if (semantic) {
+			groundingMessages.push(
+				createUserMessage({
+					content: [{ type: 'text', text: buildSemanticGroundingText(semantic) }],
+					source: { kind: 'user' },
+				}) as Message,
+			)
+		}
 		if (pending?.kind === 'transition' && pending.op === 'merge' && agent?.session) {
 			const anchors = this.orchestrator.buildMergeFactAnchors(
 				new DshSessionLogPort(agent.session),
@@ -434,29 +463,32 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 				// DSH 0.4 compaction-basic's recentMessages() reads message.source.kind
 				// and expects a proper identified user message; build one through the
 				// host helper so both the source and id invariants hold.
-				const groundingMessage = createUserMessage({
-					content: [
-						{
-							type: 'text',
-							text:
-								'[VERBATIM FACT ANCHORS FROM RAW SESSION LOG — preserve these exact identifiers, paths, error codes, thresholds, and constraints when merging summaries]\n' +
-								anchors,
-						},
-					],
-					source: { kind: 'user' },
-				}) as Message
-				effectiveInput = {
-					...input,
-					messages: [...(input.messages ?? []), groundingMessage],
-				}
+				groundingMessages.push(
+					createUserMessage({
+						content: [
+							{
+								type: 'text',
+								text:
+									'[VERBATIM FACT ANCHORS FROM RAW SESSION LOG — preserve these exact identifiers, paths, error codes, thresholds, and constraints when merging summaries]\n' +
+									anchors,
+							},
+						],
+						source: { kind: 'user' },
+					}) as Message,
+				)
 			}
 		}
+		const effectiveInput =
+			groundingMessages.length > 0
+				? { ...input, messages: [...(input.messages ?? []), ...groundingMessages] }
+				: input
 
 		const result = await super.summarize(effectiveInput, agent, signal)
 		if (agent?.session) this.orchestrator.recordLlmFold(sessionId)
+		const summaryBlocks = semanticSummaryBlocks(result.summary, semantic)
 		return {
 			...result,
-			summary: [{ type: 'text', text: tagTier(tier, '') }, ...result.summary],
+			summary: [{ type: 'text', text: tagTier(tier, '') }, ...summaryBlocks],
 		}
 	}
 

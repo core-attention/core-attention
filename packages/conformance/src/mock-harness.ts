@@ -124,7 +124,16 @@ export class MockHarnessHost implements HarnessHostPort {
 			throw new Error(`invalid span [${request.start}, ${request.end}]`)
 		}
 		const newSeq = this.events.length
-		const summaryText = tagTier(request.tier, `summary of ${request.start}..${request.end}`)
+		const semantic = request.semantic
+		const semanticLabel = semantic
+			? semantic.kind === 'chapter'
+				? `[CHAPTER ${semantic.title}]`
+				: `[SECTION ${semantic.title}]`
+			: ''
+		const body = semanticLabel
+			? `${semanticLabel}\nsummary of ${request.start}..${request.end}`
+			: `summary of ${request.start}..${request.end}`
+		const summaryText = tagTier(request.tier, body)
 		const summaryTokens = Math.max(50, Math.floor(request.shadowedTokens * this.summaryShrinkRatio))
 		this.events.push({ seq: newSeq, kind: 'user/message', text: summaryText })
 		this.surface.splice(startIdx, endIdx - startIdx + 1, {

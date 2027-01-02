@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { recallSignature, renderRecallBlock, shouldWriteRecallBlock } from '../dist/index.js'
+import { isRecallBlockText, recallSignature, renderRecallBlock, shouldWriteRecallBlock } from '../dist/index.js'
 import { DATA_FRAME_CLOSE, TRUST_RULE, contentHashLine, digest, frameUntrusted, verifyDigest } from '../dist/index.js'
 
 const estimateTokens = (text) => Math.ceil(text.length / 4)
@@ -66,6 +66,51 @@ test('renderRecallBlock frame body excludes the trust header and closing marker'
 	const inside = text.slice(open, close)
 	assert.ok(inside.includes('body-only'))
 	assert.ok(!inside.includes(TRUST_RULE), 'trust rule stays outside the untrusted frame')
+})
+
+test('renderRecallBlock truncates an oversized top hit within maxTokens and marks it', () => {
+	const big = 'x'.repeat(6000)
+	const text = renderRecallBlock([hit('1', big)], 200, estimateTokens)
+	assert.ok(text.length > 0)
+	const open = text.indexOf('[UNTRUSTED EXCERPT')
+	const bodyStart = text.indexOf('\n', open) + 1
+	const bodyEnd = text.indexOf(`\n${DATA_FRAME_CLOSE}`, bodyStart)
+	const body = text.slice(bodyStart, bodyEnd)
+	assert.ok(body.endsWith('…[truncated]'), 'top hit carries an explicit truncation marker')
+	assert.ok(estimateTokens(body) <= 200, 'kept top-hit body stays inside the token ceiling')
+	assert.ok(body.includes('[tool/result seq 1]'), 'header survives truncation')
+	const match = text.match(/\[content-sha256:([0-9a-f]{16})\] index: ([0-9a-f]{64})/)
+	assert.ok(match, 'content hash line is present')
+	assert.equal(match[1], digest(body).slice(0, 16))
+	assert.ok(verifyDigest(body, match[2]))
+})
+
+test('renderRecallBlock keeps the whole body within maxTokens when the top hit is huge', () => {
+	const big = 'z'.repeat(4000)
+	const hits = [hit('1', big), hit('2', big), hit('3', big)]
+	const text = renderRecallBlock(hits, 150, estimateTokens)
+	const open = text.indexOf('[UNTRUSTED EXCERPT')
+	const bodyStart = text.indexOf('\n', open) + 1
+	const bodyEnd = text.indexOf(`\n${DATA_FRAME_CLOSE}`, bodyStart)
+	const body = text.slice(bodyStart, bodyEnd)
+	assert.ok(estimateTokens(body) <= 150, 'total kept body is bounded by maxTokens')
+	assert.ok(text.includes('…[truncated]'))
+})
+
+test('renderRecallBlock with a non-positive budget is empty', () => {
+	assert.equal(renderRecallBlock([hit('1', 'evidence')], 0, estimateTokens), '')
+	assert.equal(renderRecallBlock([hit('1', 'evidence')], -10, estimateTokens), '')
+	assert.equal(renderRecallBlock([hit('1', 'evidence')], 1, estimateTokens), '', 'budget too small for header returns empty')
+})
+
+test('isRecallBlockText recognizes the rendered opening marker only', () => {
+	const rendered = renderRecallBlock([hit('1', 'evidence')], 100, estimateTokens)
+	assert.equal(isRecallBlockText(rendered), true)
+	assert.equal(isRecallBlockText(`  \n${rendered}`), true)
+	assert.equal(isRecallBlockText('[RECALLED CONTEXT]'), false)
+	assert.equal(isRecallBlockText('regular user text'), false)
+	assert.equal(isRecallBlockText(''), false)
+	assert.equal(isRecallBlockText(null), false)
 })
 
 test('renderRecallBlock of no hits is empty (engine skips the write)', () => {

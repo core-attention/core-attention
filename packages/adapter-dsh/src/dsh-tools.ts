@@ -10,64 +10,19 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import { DshSessionLogPort } from './dsh-port.js'
 import type { DshSession } from './dsh-port.js'
 import type CoreAttentionDshEngine from './engine.js'
+import { observeTool } from './tool-observer.js'
+import type { ToolDebugEvent, ToolObserver } from './tool-observer.js'
+import { createUpdateTaskPlanDefinition } from './task-plan-tool.js'
 
-export interface ToolDebugEvent {
-	name: string
-	ok: boolean
-	durationMs: number
-	sessionId?: string
-	hits?: number
-	seqs?: number
-	tokens?: number
-	error?: string
-}
+export { safeObserve } from './tool-observer.js'
+export type { ToolDebugEvent, ToolObserver } from './tool-observer.js'
 
-export type ToolObserver = (event: ToolDebugEvent) => void
-
-function safeObserve(observer: ToolObserver | undefined, event: ToolDebugEvent): void {
-	if (typeof observer !== 'function') return
-	try {
-		observer(event)
-	} catch {
-		// Tool debug observers must never affect tool execution.
-	}
-}
-
-function errorText(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error)
-	return message.slice(0, 200)
-}
-
-async function observeTool<T>(
-	name: string,
-	observer: ToolObserver | undefined,
-	exec: { agent?: { session?: DshSession } } | undefined,
-	run: () => T | Promise<T>,
-	summarize: (value: T) => Partial<ToolDebugEvent> = () => ({}),
-): Promise<T> {
-	const startedAt = Date.now()
-	const session = exec?.agent?.session
-	const sessionId = session?.id !== undefined && session?.id !== null ? String(session.id) : undefined
-	try {
-		const value = await run()
-		safeObserve(observer, {
-			name,
-			ok: true,
-			durationMs: Math.max(0, Date.now() - startedAt),
-			...(sessionId !== undefined ? { sessionId } : {}),
-			...summarize(value),
-		})
-		return value
-	} catch (error) {
-		safeObserve(observer, {
-			name,
-			ok: false,
-			durationMs: Math.max(0, Date.now() - startedAt),
-			...(sessionId !== undefined ? { sessionId } : {}),
-			error: errorText(error),
-		})
-		throw error
-	}
+/** `update_task_plan` DSH tool definition backed by `orchestrator.updateTaskPlan`. */
+export function updateTaskPlanTool(
+	orchestrator: AttentionOrchestrator,
+	options: { onDebug?: ToolObserver } = {},
+): unknown {
+	return defineTool(createUpdateTaskPlanDefinition(orchestrator, options))
 }
 
 export function searchHistoryTool(

@@ -6,7 +6,8 @@
  * @module @core-attention/dsh/dsh-log-port
  */
 
-import type { CanonicalEvent, SessionLogPort } from '@core-attention/core'
+import { isOffloadText, isRecallBlockText, tierOfText } from '@core-attention/core'
+import type { CanonicalEvent, ClassifiedNode, SessionLogPort } from '@core-attention/core'
 
 export interface DshMessage {
 	content?: string | Array<{ type?: string; text?: string; [key: string]: unknown }>
@@ -33,7 +34,21 @@ export interface DshEvent {
 			source?: { callId?: string; [key: string]: unknown }
 		}
 		content?: DshMessage['content']
+		source?: unknown
 	}
+}
+
+/**
+ * Structural check for a DSH `compact-checkpoint` message source.
+ * Mirrors `@deepseek-ai/dsh-compaction`'s marker without importing the host
+ * package, so log translation stays harness-free and unit-testable.
+ */
+export function isCompactCheckpointSourceLike(source: unknown): boolean {
+	return (
+		source !== null &&
+		typeof source === 'object' &&
+		(source as { kind?: unknown }).kind === 'compact-checkpoint'
+	)
 }
 
 export interface DshSession {
@@ -131,10 +146,11 @@ export class DshSessionLogPort implements SessionLogPort {
 		}
 
 		let text = ''
+		let derived: DshMessage | null | undefined
 		if (typeof event.data === 'string') {
 			text = event.data
 		} else {
-			const derived = this._session.deriveEventMessage(event)
+			derived = this._session.deriveEventMessage(event)
 			text = messageText(derived)
 			if (!text && event.data) {
 				const fallbackContent = event.data.message?.content ?? event.data.content
@@ -147,6 +163,11 @@ export class DshSessionLogPort implements SessionLogPort {
 				}
 			}
 		}
+
+		const source =
+			derived?.source ??
+			(event.data && typeof event.data === 'object' ? event.data.message?.source ?? event.data.source : undefined)
+		const injected = isCompactCheckpointSourceLike(source) || isRecallBlockText(text)
 
 		const isError =
 			event.data?.isError === true ||
@@ -183,10 +204,72 @@ export class DshSessionLogPort implements SessionLogPort {
 			seq,
 			kind: isPrunedCopy ? 'tool/result/pruned' : event.type,
 			text,
+			...(injected ? { injected: true } : {}),
 			name,
 			isError,
 			callId: event.data?.message?.source?.callId,
 			usage: event.data?.usage ?? event.data?.message?.usage,
 		}
 	}
+}
+
+/**
+ * Classify a DSH session's active surface into pyramid nodes priced by `tokenMeter`.
+ * Injected Channel-1 recall blocks are classified as `work` with `type: 'recall'`
+ * so they participate in work budgeting and can be demoted instead of remaining
+ * permanently uncompactable LIGHT tier nodes.
+ */
+export function classifyDshSurface(
+	session: DshSession,
+	measure: (session: DshSession) => { nodes?: Array<{ seq: number; tokens: number }> },
+): ClassifiedNode[] {
+	const surfaceNodes = session.surface.nodes
+	const measurement = measure(session)
+	const priced = measurement.nodes ?? []
+	const nodes: ClassifiedNode[] = []
+
+	for (let i = 0; i < surfaceNodes.length; i += 1) {
+		const seq = surfaceNodes[i]
+		const tokens = priced[i]?.seq === seq ? priced[i].tokens : 0
+		const event = session.eventAt(seq)
+		if (!event) {
+			nodes.push({ seq, tokens, kind: 'work', tier: null, type: null })
+			continue
+		}
+		if (event.type === 'system/message') {
+			nodes.push({ seq, tokens, kind: 'system', tier: null, type: event.type })
+			continue
+		}
+		const message = session.deriveEventMessage(event)
+		const hasProtectedReasoning = hasProtectedReasoningBlocks(message)
+		if (message) {
+			const text = messageText(message)
+			if (isOffloadText(text)) {
+				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload', hasProtectedReasoning })
+				continue
+			}
+			if (isRecallBlockText(text)) {
+				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'recall', hasProtectedReasoning })
+				continue
+			}
+			if (
+				message.source !== undefined &&
+				message.source !== null &&
+				isCompactCheckpointSourceLike(message.source)
+			) {
+				nodes.push({
+					seq,
+					tokens,
+					kind: 'tier',
+					tier: tierOfText(text) ?? 'LIGHT',
+					type: event.type,
+					hasProtectedReasoning,
+				})
+				continue
+			}
+		}
+		nodes.push({ seq, tokens, kind: 'work', tier: null, type: event.type, hasProtectedReasoning })
+	}
+
+	return nodes
 }

@@ -759,6 +759,13 @@ export function resolveSettings(
 		: []
 	const budget = resolveBudget(plan, merged)
 	const windowOverridden = hasWindowOverride(explicit) || hasWindowOverride(parsed.config)
+	const cap = windowCap(plan)
+	if (guards.stopLineTokens > 0 && guards.stopLineTokens < cap) {
+		warnings.push(
+			`guards.stopLineTokens (${guards.stopLineTokens}) is below the window cap (${cap}); ` +
+				'emergency compaction may pre-empt normal pyramid planning',
+		)
+	}
 
 	return {
 		preset,

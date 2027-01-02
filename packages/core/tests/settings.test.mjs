@@ -647,6 +647,26 @@ test('guards resolve from config and env with 0 defaults', () => {
 	assert.ok(invalid.warnings.some((warning) => warning.includes('CORE_ATTENTION_GUARDS_STOP_LINE')))
 })
 
+test('guards.stopLineTokens below the window cap emits a diagnostic warning without changing behavior', () => {
+	const settings = resolveSettings({ preset: 'long', guards: { stopLineTokens: 131072 } }, {})
+	assert.equal(settings.guards.stopLineTokens, 131072)
+	assert.equal(settings.plan.guards.stopLineTokens, 131072)
+	assert.equal(windowCap(settings.plan), LONG_CAP)
+	assert.ok(
+		settings.warnings.some(
+			(warning) => warning.includes('guards.stopLineTokens') && warning.includes(String(LONG_CAP)),
+		),
+		'warning identifies the stop line and the window cap',
+	)
+
+	assert.deepEqual(resolveSettings({ preset: 'long', guards: { stopLineTokens: 0 } }, {}).warnings, [])
+	assert.deepEqual(resolveSettings({ preset: 'long', guards: { stopLineTokens: LONG_CAP } }, {}).warnings, [])
+	assert.deepEqual(resolveSettings({ preset: 'long', guards: { stopLineTokens: LONG_CAP + 1 } }, {}).warnings, [])
+
+	const fromEnv = resolveSettings({ preset: 'long' }, { CORE_ATTENTION_GUARDS_STOP_LINE: '131072' })
+	assert.ok(fromEnv.warnings.some((warning) => warning.includes('guards.stopLineTokens')))
+})
+
 test('offload resolves from config and env with offload.js defaults', () => {
 	const config = resolveSettings(
 		{

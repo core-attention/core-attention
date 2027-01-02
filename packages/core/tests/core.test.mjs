@@ -23,6 +23,7 @@ import {
 	isOffloadText,
 	normalizeUsage,
 	planNextTransition,
+	planOverBudgetDemote,
 	recallSignature,
 	renderRecallBlock,
 	resolveOffloadPolicy,
@@ -197,6 +198,84 @@ describe('@core-attention/core', () => {
 		assert.equal(exclusive.inputTokens, 11100)
 		assert.equal(exclusive.uncachedInputTokens, 604)
 		assert.ok(Math.abs(exclusive.cacheHitRate - 10496 / 11100) < 1e-6)
+	})
+
+	it('plans an over-budget fallback demote from the oldest viable balanced work span', () => {
+		const plan = {
+			...defaultPlan(),
+			coreMemory: 0,
+			heavy: 0,
+			mid: 100,
+			light: 0,
+			work: 100,
+			minViableShadowTokens: 50,
+		}
+		// Work is inside its own budget (80 <= 100) and the tier cannot merge, so
+		// the legacy planner returns null even though the cap (200) is exceeded.
+		const nodes = [
+			{ seq: 0, tokens: 150, kind: 'tier', tier: 'MID' },
+			{ seq: 1, tokens: 20, kind: 'work', tier: null },
+			{ seq: 2, tokens: 20, kind: 'work', tier: null },
+			{ seq: 3, tokens: 20, kind: 'work', tier: null },
+			{ seq: 4, tokens: 20, kind: 'work', tier: null },
+		]
+		assert.equal(planNextTransition(nodes, plan), null)
+		const transition = planOverBudgetDemote(nodes, plan)
+		assert.equal(transition?.op, 'demote')
+		assert.equal(transition?.to, 'MID')
+		assert.equal(transition?.start, 1)
+		assert.equal(transition?.end, 3, 'accumulates until minViableShadowTokens is reached')
+		assert.equal(transition?.fromTok, 60)
+		assert.equal(transition?.fromCount, 3)
+
+		const lightEnabled = planOverBudgetDemote(nodes, { ...plan, light: 50 })
+		assert.equal(lightEnabled?.to, 'LIGHT')
+	})
+
+	it('over-budget demote returns null without viable work, balanced spans, or enough tokens', () => {
+		const plan = {
+			...defaultPlan(),
+			coreMemory: 0,
+			heavy: 0,
+			mid: 100,
+			light: 0,
+			work: 100,
+			minViableShadowTokens: 50,
+		}
+		assert.equal(planOverBudgetDemote([{ seq: 0, tokens: 300, kind: 'tier', tier: 'MID' }], plan), null)
+		assert.equal(
+			planOverBudgetDemote(
+				[
+					{ seq: 0, tokens: 20, kind: 'work', tier: null },
+					{ seq: 1, tokens: 20, kind: 'work', tier: null },
+				],
+				plan,
+			),
+			null,
+			'below minViableShadowTokens',
+		)
+		const nodes = [
+			{ seq: 0, tokens: 30, kind: 'work', tier: null },
+			{ seq: 1, tokens: 40, kind: 'work', tier: null },
+		]
+		assert.equal(
+			planOverBudgetDemote(nodes, plan, () => false, () => true),
+			null,
+			'unbalanced start',
+		)
+		assert.equal(
+			planOverBudgetDemote(nodes, plan, () => true, () => false),
+			null,
+			'unbalanced end',
+		)
+		const balanced = planOverBudgetDemote(
+			nodes,
+			plan,
+			() => true,
+			(seq) => seq === 1,
+		)
+		assert.equal(balanced?.start, 0)
+		assert.equal(balanced?.end, 1)
 	})
 
 	it('prevents HEAVY self-merge by default, extracts verbatim fact anchors, and guards protected reasoning', () => {

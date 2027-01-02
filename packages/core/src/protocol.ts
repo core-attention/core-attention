@@ -30,6 +30,20 @@ export interface ClassifiedNode {
 	hasProtectedReasoning?: boolean
 }
 
+/** Semantic task-plan anchor attached to a compaction transition. */
+export interface SemanticAnchor {
+	/** Completed semantic unit granularity. */
+	kind: 'chapter' | 'section'
+	/** Zero-based chapter index in the task plan. */
+	chapterIndex: number
+	/** Zero-based subtask index (sections only). */
+	subtaskIndex?: number
+	/** Chapter or subtask title used as the summary label. */
+	title: string
+	/** 1-2 line completion outcome, when recorded. */
+	outcome?: string
+}
+
 /** One planned tier transition on the surface. */
 export interface Transition {
 	/** Demote verbatim work into a tier, or merge two contiguous siblings. */
@@ -44,6 +58,8 @@ export interface Transition {
 	fromTok: number
 	/** Number of surface nodes covered by the span. */
 	fromCount: number
+	/** Present when the span aligns with a completed task-plan unit. */
+	semantic?: SemanticAnchor
 }
 
 /** Canonical event kinds recognized by the runtime index and core memory store. */
@@ -77,6 +93,11 @@ export interface CanonicalEvent {
 	callId?: string
 	/** Optional provider-reported token usage attached to assistant or compaction events. */
 	usage?: unknown
+	/**
+	 * True when the event was injected by the host/plugin (e.g. a compaction
+	 * checkpoint or the Channel-1 recall block) rather than authored by the user.
+	 */
+	injected?: boolean
 }
 
 /**
@@ -130,6 +151,8 @@ export type SpanCommitRequest =
 			end: number
 			tier: Tier
 			shadowedTokens: number
+			/** Semantic task-plan anchor for grounded summary labels. */
+			semantic?: SemanticAnchor
 	  }
 	| {
 			kind: 'offload'

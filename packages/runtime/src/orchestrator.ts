@@ -21,9 +21,14 @@ import {
 	extractiveFold,
 	isEmergency,
 	isOffloadText,
+	isRecallBlockText,
 	normalizeUsage,
 	planNextTransition,
+	planOverBudgetDemote,
+	planSemanticTransition,
+	PLAN_TOOL,
 	recallSignature,
+	renderPlanBlock,
 	renderRecallBlock,
 	resolveOffloadPolicy,
 	resolveSettings,
@@ -33,6 +38,7 @@ import {
 	tagTier,
 	tierOfText,
 	truncateForWindow,
+	validateTaskPlan,
 	windowCap,
 } from '@core-attention/core'
 import type {
@@ -45,9 +51,12 @@ import type {
 	PresetName,
 	ResolvedSettings,
 	RetrieverFactory,
+	SemanticUnit,
 	SessionLogPort,
 	SpanCommitResult,
+	TaskPlan,
 	Tier,
+	Transition,
 	WindowPlan,
 	WindowSnapshot,
 } from '@core-attention/core'
@@ -56,6 +65,8 @@ import { DebugLog } from './debug-log.js'
 import type { DebugLevel } from './debug-log.js'
 import { Ledger } from './ledger.js'
 import { LogIndex, NON_INDEXED_TOOLS, readHistory as readHistoryFromLog, renderHits } from './log-index.js'
+import { PlanStore } from './plan-store.js'
+import type { PlanState } from './plan-store.js'
 import { protocolText } from './prompt-protocol.js'
 
 /**
@@ -68,6 +79,7 @@ export const OFFLOAD_EXEMPT_TOOLS = new Set<string>([
 	'search_history',
 	'window_status',
 	'update_core_memory',
+	PLAN_TOOL,
 ])
 
 function errorMessage(error: unknown): string {
@@ -78,6 +90,18 @@ function accountedTokens(nodes: readonly ClassifiedNode[]): number {
 	let total = 0
 	for (const node of nodes) total += node.tokens
 	return total
+}
+
+function semanticUnitsFor(planState: PlanState): SemanticUnit[] {
+	return planState.boundaries.map((boundary) => ({
+		kind: boundary.kind === 'chapter' ? 'chapter' : 'section',
+		chapterIndex: boundary.chapterIndex,
+		...(boundary.subtaskIndex !== undefined ? { subtaskIndex: boundary.subtaskIndex } : {}),
+		title: boundary.title,
+		...(boundary.outcome !== undefined && boundary.outcome !== '' ? { outcome: boundary.outcome } : {}),
+		startSeq: boundary.startSeq,
+		endSeq: boundary.endSeq,
+	}))
 }
 
 export interface OrchestratorOptions {
@@ -198,6 +222,7 @@ export class AttentionOrchestrator {
 	offload: OffloadPolicy
 	readonly logIndex: LogIndex
 	readonly coreMemory: CoreMemoryStore
+	readonly planStore: PlanStore
 	ledger: Ledger
 	readonly debug: DebugLog
 	private _retrieverMode: string
@@ -220,6 +245,7 @@ export class AttentionOrchestrator {
 			retrieverFactory: options.retrieverFactory,
 		})
 		this.coreMemory = new CoreMemoryStore({ maxTokens: this.settings.plan.coreMemory })
+		this.planStore = new PlanStore()
 		this.ledger = new Ledger({ ...this.settings.ledger })
 		this.debug =
 			options.debugLog ??
@@ -538,6 +564,7 @@ export class AttentionOrchestrator {
 		this._presetOverrides.delete(id)
 		this.logIndex.forget(id)
 		this.coreMemory.forget(id)
+		this.planStore.forget(id)
 	}
 
 	/** Read-only window snapshot for `window_status`. */
@@ -580,16 +607,18 @@ export class AttentionOrchestrator {
 	 * Try folding a span locally with zero LLM tokens when it is mostly
 	 * machine-generated and shrinks past `localShrinkRatio`.
 	 */
-	tryLocalFold(text: string, shadowedTokens: number, tier: Tier): LocalFoldOutput | null {
+	tryLocalFold(text: string, shadowedTokens: number, tier: Tier, anchorLabel = ''): LocalFoldOutput | null {
 		if (!this.settings.plan.localFold || !text) return null
 		const folded = extractiveFold(text, this.settings.plan.lightLocalCapTokens)
 		if (folded.logFraction < this.settings.plan.lightLogFraction) return null
 		if (!folded.text.trim()) return null
 		const budget = Math.max(1, Math.floor(shadowedTokens * this.settings.plan.localShrinkRatio))
 		if (folded.tokens > budget) return null
+		const body = anchorLabel ? `${anchorLabel}\n${folded.text}` : folded.text
+		const tagged = tagTier(tier, body)
 		return {
-			text: tagTier(tier, folded.text),
-			tokens: folded.tokens,
+			text: tagged,
+			tokens: anchorLabel ? estimateTokens(tagged) : folded.tokens,
 			logFraction: folded.logFraction,
 		}
 	}
@@ -635,17 +664,44 @@ export class AttentionOrchestrator {
 		}
 	}
 
+	/**
+	 * Validate an `update_task_plan` call. State itself is reconstructed from
+	 * the persisted `tool/call` event by {@link PlanStore}; this entry point
+	 * only validates/cleans the arguments and reports the plan size.
+	 */
+	updateTaskPlan(
+		_log: SessionLogPort,
+		input: unknown,
+	): { updated: boolean; error?: string; tokens: number; chapters: number; subtasks: number } {
+		const validation = validateTaskPlan(input)
+		if (!validation.ok) {
+			return { updated: false, error: validation.reason, tokens: 0, chapters: 0, subtasks: 0 }
+		}
+		const plan = validation.plan
+		const chapters = plan.chapters.length
+		let subtasks = 0
+		for (const chapter of plan.chapters) subtasks += chapter.subtasks.length
+		const block = renderPlanBlock(plan)
+		return { updated: true, tokens: estimateTokens(block), chapters, subtasks }
+	}
+
 	/** Render the always-on CONTEXT PROTOCOL system prompt section. */
 	renderProtocol(log?: SessionLogPort | null): string {
 		let core = ''
+		let plan: TaskPlan | null = null
 		if (log) {
 			try {
 				core = this.coreMemory.get(log)
 			} catch {
 				core = ''
 			}
+			try {
+				plan = this.planStore.get(log)?.plan ?? null
+			} catch {
+				plan = null
+			}
 		}
-		return protocolText(core)
+		return protocolText(core, plan)
 	}
 
 	private _recordDecision(event: DecisionEvent = {}): void {
@@ -812,12 +868,73 @@ export class AttentionOrchestrator {
 		const remainingThisTurn = Math.max(0, plan.maxTransitionsPerTurn - win.transitionsThisTurn)
 		const bound = Math.min(plan.maxTransitionsPerCall, remainingThisTurn)
 
+		let planState: PlanState | null = null
+		let planUnits: SemanticUnit[] = []
+		try {
+			planState = this.planStore.get(host.log)
+			if (planState) planUnits = semanticUnitsFor(planState)
+		} catch (error) {
+			planState = null
+			planUnits = []
+			this._debug('error', { scope: 'plan', message: errorMessage(error) }, { sessionId })
+		}
+		const planDetail = planState
+			? ` plan(boundaries=${planUnits.length} active=${planState.activeStartSeq ?? 'none'})`
+			: ''
+
+		const activeMaxEndSeq = (): number | undefined => {
+			if (planState === null || planState.activeStartSeq === null) return undefined
+			if (emergency || accounted > cap) return undefined
+			return planState.activeStartSeq - 1
+		}
+
+		const selectTransition = (
+			skipSemantic = false,
+		): {
+			transition: Transition | null
+			selection: 'semantic' | 'legacy' | 'over-budget-demote' | null
+			overBudgetFallback: boolean
+		} => {
+			if (!skipSemantic && planState !== null && planUnits.length > 0) {
+				try {
+					const semantic = planSemanticTransition(
+						surface,
+						plan,
+						planUnits,
+						before,
+						after,
+						planState.activeStartSeq,
+					)
+					if (semantic) return { transition: semantic, selection: 'semantic', overBudgetFallback: false }
+				} catch (error) {
+					this._debug('error', { scope: 'plan-semantic', message: errorMessage(error) }, { sessionId })
+				}
+			}
+			const maxEndSeq = activeMaxEndSeq()
+			const legacy =
+				maxEndSeq !== undefined
+					? planNextTransition(surface, plan, before, after, maxEndSeq)
+					: planNextTransition(surface, plan, before, after)
+			if (legacy) return { transition: legacy, selection: 'legacy', overBudgetFallback: false }
+			if (accounted > cap) {
+				const fallback = planOverBudgetDemote(surface, plan, before, after)
+				if (fallback) {
+					return { transition: fallback, selection: 'over-budget-demote', overBudgetFallback: true }
+				}
+			}
+			return { transition: null, selection: null, overBudgetFallback: false }
+		}
+
 		let last: SpanCommitResult | null = null
 		for (let i = 0; i < bound; i += 1) {
 			if (signal?.aborted) break
 			const beforeTokens = accounted
-			const transition = planNextTransition(surface, plan, before, after)
+			const initial = selectTransition()
+			let transition = initial.transition
+			let selection = initial.selection
+			let overBudgetFallback = initial.overBudgetFallback
 			if (!transition) {
+				const stats = account(surface, plan)
 				win.stats.declined += 1
 				this._recordDecision({
 					action: 'decline',
@@ -828,8 +945,29 @@ export class AttentionOrchestrator {
 					cap,
 					preset: effective.preset,
 					observeOnly,
+					detail:
+						`overBudget=${accounted > cap} work=${stats.work}/${plan.work} ` +
+						`tiers(LIGHT=${stats.tierCounts.LIGHT} MID=${stats.tierCounts.MID} HEAVY=${stats.tierCounts.HEAVY}) ` +
+						`total=${stats.total}/${stats.cap}${planDetail}`,
 				})
 				break
+			}
+			if (overBudgetFallback) {
+				this._debug(
+					'decision',
+					{
+						phase: 'over-budget-demote',
+						reason: 'over-budget-fallback',
+						op: transition.op,
+						to: transition.to,
+						span: [transition.start, transition.end],
+						fromTokens: transition.fromTok,
+						fromCount: transition.fromCount,
+						accountedTokens: accounted,
+						cap,
+					},
+					{ level: 'verbose', sessionId },
+				)
 			}
 
 			this._debug(
@@ -843,11 +981,14 @@ export class AttentionOrchestrator {
 					fromCount: transition.fromCount,
 					accountedTokens: accounted,
 					cap,
+					...(selection ? { selection } : {}),
+					...(transition.semantic ? { semantic: transition.semantic } : {}),
+					...(overBudgetFallback ? { fallback: 'over-budget-demote' } : {}),
 				},
 				{ level: 'verbose', sessionId },
 			)
 
-			const guard = evaluateTransitionGuards({
+			let guard = evaluateTransitionGuards({
 				nodes: surface,
 				transition,
 				accountedTokens: accounted,
@@ -867,6 +1008,48 @@ export class AttentionOrchestrator {
 				},
 				{ level: 'verbose', sessionId },
 			)
+			if (!guard.allowed && selection === 'semantic') {
+				// Fail-open: a rejected semantic candidate falls back to the legacy path.
+				this._debug(
+					'decision',
+					{
+						phase: 'semantic-fallback',
+						reason: guard.reason,
+						op: transition.op,
+						to: transition.to,
+						span: [transition.start, transition.end],
+					},
+					{ level: 'verbose', sessionId },
+				)
+				const fallback = selectTransition(true)
+				if (fallback.transition) {
+					transition = fallback.transition
+					selection = fallback.selection
+					overBudgetFallback = fallback.overBudgetFallback
+					guard = evaluateTransitionGuards({
+						nodes: surface,
+						transition,
+						accountedTokens: accounted,
+						policy: this.guards,
+					})
+					this._debug(
+						'decision',
+						{
+							phase: 'guard',
+							allowed: guard.allowed,
+							reason: guard.reason,
+							prefixTokens: guard.prefixTokens,
+							retainedTailTokens: guard.retainedTailTokens,
+							op: transition.op,
+							to: transition.to,
+							span: [transition.start, transition.end],
+							fallback: 'semantic',
+							...(selection ? { selection } : {}),
+						},
+						{ level: 'verbose', sessionId },
+					)
+				}
+			}
 			if (!guard.allowed) {
 				win.stats.declined = (win.stats.declined ?? 0) + 1
 				win.stats[`declined_${guard.reason}`] = (win.stats[`declined_${guard.reason}`] ?? 0) + 1
@@ -899,6 +1082,7 @@ export class AttentionOrchestrator {
 					fromTokens: transition.fromTok,
 					accountedTokens: accounted,
 					cap,
+					...(transition.semantic ? { semantic: transition.semantic } : {}),
 				})
 				return null
 			}
@@ -916,6 +1100,7 @@ export class AttentionOrchestrator {
 						end: transition.end,
 						tier: transition.to,
 						shadowedTokens: transition.fromTok,
+						...(transition.semantic ? { semantic: transition.semantic } : {}),
 					},
 					signal,
 				)
@@ -972,12 +1157,20 @@ export class AttentionOrchestrator {
 					beforeTokens,
 					afterTokens: accounted,
 					saturated: win.saturated,
+					...(selection ? { selection } : {}),
+					...(transition.semantic ? { semantic: transition.semantic } : {}),
 				},
 				{ sessionId },
 			)
 			this._recordDecision({
 				action: 'commit',
-				reason: transition.op === 'demote' ? 'demoted' : 'merged',
+				reason: overBudgetFallback
+					? 'over-budget-demote'
+					: transition.semantic
+						? 'semantic-demote'
+						: transition.op === 'demote'
+							? 'demoted'
+							: 'merged',
 				sessionId,
 				step: win.step,
 				op: transition.op,
@@ -986,6 +1179,9 @@ export class AttentionOrchestrator {
 				fromTokens: transition.fromTok,
 				accountedTokens: accounted,
 				cap,
+				...(selection ? { selection } : {}),
+				...(transition.semantic ? { semantic: transition.semantic } : {}),
+				...(overBudgetFallback ? { detail: 'over-budget-fallback' } : {}),
 			})
 			last = result
 			if (win.saturated) break
@@ -1005,7 +1201,14 @@ export class AttentionOrchestrator {
 			this._recallTriggers.set(host.sessionId, { userSeq: latest.seq, transitionCount })
 			await this.logIndex.ensureAsync(host.log)
 			const injectTopK = this.settings.recall.injectTopK
-			const hits = await this.logIndex.searchAsync(host.log, latest.text, injectTopK)
+			const surfaceSeqs = new Set(host.classifySurface().map((node) => node.seq))
+			const rawHits = await this.logIndex.searchAsync(
+				host.log,
+				latest.text,
+				Math.max(injectTopK * 4, injectTopK),
+			)
+			const eligibleHits = rawHits.filter((hit) => !surfaceSeqs.has(hit.doc.seq))
+			const hits = eligibleHits.slice(0, injectTopK)
 			const signature = recallSignature(hits)
 			const shouldWrite = shouldWriteRecallBlock({
 				signature,
@@ -1025,6 +1228,7 @@ export class AttentionOrchestrator {
 					queryHash: safeHash(latest.text),
 					topK: injectTopK,
 					hits: hits.length,
+					surfaceFiltered: rawHits.length - eligibleHits.length,
 					injected,
 					injectionChars: text.length,
 					signature,
@@ -1066,7 +1270,9 @@ export class AttentionOrchestrator {
 	private _latestUserQuery(log: SessionLogPort): { seq: number; text: string } | null {
 		for (let seq = log.length - 1; seq >= 0; seq -= 1) {
 			const event = log.eventAt(seq)
-			if (event?.kind === 'user/message' && event.text) return { seq, text: event.text }
+			if (event?.kind !== 'user/message' || !event.text) continue
+			if (event.injected === true || isRecallBlockText(event.text)) continue
+			return { seq, text: event.text }
 		}
 		return null
 	}

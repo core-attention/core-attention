@@ -128,12 +128,63 @@ describe('Core Attention harness conformance suite', () => {
 		assert.equal(offHost.injectedRecalls.length, 0)
 
 		const subHost = new MockHarnessHost({ sessionId: 'sub-1', origin: 'subagent', cwd: '/workspace/ok' })
+		// Archived (off-surface) evidence is recallable; the active user message itself is filtered out.
+		subHost.events.push({
+			seq: 0,
+			kind: 'user/message',
+			text: 'archived remember threshold 850ms on node_07 evidence',
+		})
 		subHost.appendWork('user/message', 'remember threshold 850ms on node_07', 100)
 		await orchestrator.handlePressure(subHost)
 		assert.equal(subHost.injectedRecalls.length, 1)
+		assert.ok(subHost.injectedRecalls[0].includes('archived remember threshold 850ms'))
 		// Same retrieval on next step must NOT rewrite recall block (prefix cache intact)
 		await orchestrator.handlePressure(subHost)
 		assert.equal(subHost.injectedRecalls.length, 1)
+	})
+
+	it('demotes recall-classified work blocks under the long preset (light:0) instead of leaving tier dead weight', async () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: {
+				preset: 'long',
+				growthFloorTokens: 0,
+				minStepsBetweenTransitions: 0,
+				minViableShadowTokens: 100,
+				mergeFloorTokens: 100000,
+				maxTransitionsPerCall: 1,
+				recall: { enabled: false },
+			},
+		})
+		const host = new MockHarnessHost({ sessionId: 'long-recall-block', origin: 'subagent' })
+		host.surface.push(
+			{ seq: 0, tokens: 16384, kind: 'system', tier: null, type: 'system/message', text: 'system' },
+			{ seq: 1, tokens: 60000, kind: 'tier', tier: 'MID', type: 'user/message', text: 'summary' },
+			{
+				seq: 2,
+				tokens: 56000,
+				kind: 'work',
+				tier: null,
+				type: 'recall',
+				text: '[RECALLED CONTEXT — auto-injected]\nold evidence',
+			},
+			{ seq: 3, tokens: 56000, kind: 'work', tier: null, type: 'user/message', text: 'current work' },
+		)
+
+		// light:0 means LIGHT is disabled, so the recall work block is demoted to MID.
+		const result = await orchestrator.handlePressure(host)
+		assert.ok(result, 'over-budget long window compacts instead of declining no-transition')
+		assert.equal(host.commits.length, 1)
+		assert.deepEqual(
+			{
+				kind: host.commits[0].kind,
+				op: host.commits[0].op,
+				start: host.commits[0].start,
+				end: host.commits[0].end,
+				tier: host.commits[0].tier,
+			},
+			{ kind: 'transition', op: 'demote', start: 2, end: 2, tier: 'MID' },
+		)
+		assert.equal(orchestrator.windowSnapshot(host).overBudget, false)
 	})
 
 	it('awaits async retrievers for Channel-1 recall and fails open when the retriever rejects', async () => {
@@ -150,6 +201,7 @@ describe('Core Attention harness conformance suite', () => {
 			}),
 		})
 		const host = new MockHarnessHost({ sessionId: 'async-ok', origin: 'subagent' })
+		host.events.push({ seq: 0, kind: 'user/message', text: 'archived async recall needle 850ms' })
 		host.appendWork('user/message', 'async recall needle 850ms', 100)
 		await asyncOrch.handlePressure(host)
 		assert.equal(host.injectedRecalls.length, 1, 'async Channel-1 recall is awaited and injected')
@@ -173,5 +225,87 @@ describe('Core Attention harness conformance suite', () => {
 		assert.equal(result, null, 'recall failure must not abort the turn')
 		assert.equal(failingHost.injectedRecalls.length, 0)
 		assert.ok(failingHost.warnings.some((w) => w.includes('recall injection failed')))
+	})
+
+	it('compacts a completed chapter as one labeled semantic unit while protecting the active chapter', async () => {
+		const orchestrator = new AttentionOrchestrator({
+			config: {
+				window: { coreMemory: 0, heavy: 0, mid: 100, light: 0, work: 200 },
+				triggerRatio: 0.9,
+				growthFloorTokens: 0,
+				minStepsBetweenTransitions: 0,
+				maxTransitionsPerCall: 1,
+				minViableShadowTokens: 50,
+				mergeFloorTokens: 100000,
+				localFold: false,
+				recall: { enabled: false },
+				offload: { enabled: false },
+			},
+		})
+		const host = new MockHarnessHost({ sessionId: 'semantic-e2e', origin: 'subagent' })
+		host.appendWork('system/message', 'system prompt', 100)
+		host.appendWork('user/message', 'task start', 40)
+		host.appendWork('tool/call', '', 0, {
+			name: 'update_task_plan',
+			arguments: JSON.stringify({
+				goal: 'ship feature',
+				chapters: [
+					{
+						title: 'Ch1',
+						subtasks: [
+							{ title: 'S1', status: 'active' },
+							{ title: 'S2', status: 'pending' },
+						],
+					},
+					{ title: 'Ch2', subtasks: [{ title: 'S3', status: 'pending' }] },
+				],
+			}),
+		})
+		host.appendWork('assistant/message', 'chapter one work a', 60)
+		host.appendWork('assistant/message', 'chapter one work b', 60)
+		host.appendWork('tool/call', '', 0, {
+			name: 'update_task_plan',
+			arguments: JSON.stringify({
+				goal: 'ship feature',
+				chapters: [
+					{
+						title: 'Ch1',
+						subtasks: [
+							{ title: 'S1', status: 'done', outcome: 'o1' },
+							{ title: 'S2', status: 'done', outcome: 'o2' },
+						],
+					},
+					{ title: 'Ch2', subtasks: [{ title: 'S3', status: 'active' }] },
+				],
+			}),
+		})
+		host.appendWork('assistant/message', 'active chapter two work', 100)
+
+		const result = await orchestrator.handlePressure(host)
+		assert.ok(result, 'token pressure triggers compaction')
+		assert.equal(host.commits.length, 1)
+		const commit = host.commits[0]
+		assert.equal(commit.kind, 'transition')
+		assert.equal(commit.start, 3)
+		assert.equal(commit.end, 4)
+		assert.deepEqual(commit.semantic, {
+			kind: 'chapter',
+			chapterIndex: 0,
+			title: 'Ch1',
+			outcome: 'o1 | o2',
+		})
+		assert.equal(
+			host.commits.some((request) => request.kind === 'transition' && request.end >= 6),
+			false,
+			'active chapter work (seq 6) is not cut',
+		)
+		assert.ok(
+			host.surface.some((node) => node.text.includes('[CHAPTER Ch1]')),
+			'summary body carries the chapter label',
+		)
+		assert.ok(
+			host.surface.some((node) => node.seq === 6 && node.text === 'active chapter two work'),
+			'active chapter work remains verbatim on the surface',
+		)
 	})
 })

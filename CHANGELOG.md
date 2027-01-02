@@ -2,6 +2,18 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [Unreleased]
+
+### Recall Hygiene & Budget Convergence Fixes
+- Fixed Channel-1 recall self-feedback on DSH: injected `compact-checkpoint` / recall messages are marked `injected`, skipped by `_latestUserQuery` and `LogIndex`, and recall hits still present on the active surface are filtered out (no more per-step injection loops or recursive block growth).
+- `renderRecallBlock` now truncates an oversized top hit within `maxBlockTokens`; recall blocks are classified as `work/recall` (not permanently unmergeable `LIGHT` tier) so they participate in work budgeting and demotion.
+- Added `planOverBudgetDemote` fallback when the window is over cap and normal pyramid planning returns no transition; added a settings warning when `guards.stopLineTokens` sits below the window cap.
+
+### Task-Plan-Aware Semantic Compaction
+- Added `update_task_plan` tool and protocol prompt guidance: the agent names the main goal and decomposes it into 1–6 chapters with 1–8 subtasks, marking `active`/`done` and recording a 1–2 line outcome when a subtask completes.
+- `PlanStore` reconstructs the latest plan and completed boundaries from the append-only log; under token pressure (Plan A: boundary-aligned on-demand compaction) the orchestrator keeps compaction oldest-first and compacts a completed whole chapter as one labeled unit (or a completed subtask when the chapter is still in progress), preserves the active subtask verbatim unless urgent/over budget, and falls back to legacy compaction when no plan exists.
+- Semantic summaries carry `[CHAPTER <title>]` / `[SECTION <title>]` labels plus the recorded outcome; `Transition`/ledger entries record the semantic anchor.
+
 ## [0.2.4] - 2027-01-01
 
 ### DSH Settings & Status Pill UI Fixes

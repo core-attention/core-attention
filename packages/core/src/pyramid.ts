@@ -10,7 +10,7 @@
  */
 
 import { TIERS } from './extractive.js'
-import type { ClassifiedNode, Tier, Transition } from './protocol.js'
+import type { ClassifiedNode, SemanticAnchor, Tier, Transition } from './protocol.js'
 
 const MERGE_TARGET: Readonly<Record<Tier, Tier>> = Object.freeze({
 	LIGHT: 'MID',
@@ -140,6 +140,7 @@ export function planNextTransition(
 	plan: WindowPlan,
 	balancedBefore?: (seq: number) => boolean,
 	balancedAfter?: (seq: number) => boolean,
+	maxEndSeq?: number,
 ): Transition | null {
 	const before = balancedBefore ?? (() => true)
 	const after = balancedAfter ?? (() => true)
@@ -147,7 +148,7 @@ export function planNextTransition(
 
 	const target = plan.work * plan.triggerRatio
 	if (stats.work > target && plan.light + plan.mid + plan.heavy > 0) {
-		const demote = planDemote(nodes, plan, stats, before, after)
+		const demote = planDemote(nodes, plan, stats, before, after, maxEndSeq)
 		if (demote) return demote
 	}
 
@@ -170,9 +171,14 @@ function planDemote(
 	stats: WindowAccounting,
 	before: (seq: number) => boolean,
 	after: (seq: number) => boolean,
+	maxEndSeq?: number,
 ): Transition | null {
 	const workIdx: number[] = []
-	for (let i = 0; i < nodes.length; i += 1) if (nodes[i].kind === 'work') workIdx.push(i)
+	for (let i = 0; i < nodes.length; i += 1) {
+		if (nodes[i].kind !== 'work') continue
+		if (maxEndSeq !== undefined && nodes[i].seq > maxEndSeq) continue
+		workIdx.push(i)
+	}
 	if (workIdx.length === 0) return null
 
 	const excess = stats.work - plan.work * plan.triggerRatio
@@ -195,6 +201,151 @@ function planDemote(
 	const fromTok = span.reduce((total, node) => total + node.tokens, 0)
 	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
 	if (fromTok < floor) return null
+
+	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
+	return {
+		op: 'demote',
+		start: nodes[startIdx].seq,
+		end: nodes[endIdx].seq,
+		to,
+		fromTok,
+		fromCount: span.length,
+	}
+}
+
+/**
+ * One completed semantic unit from the task plan (a finished chapter or
+ * finished section) mapped to a log seq range.
+ */
+export interface SemanticUnit {
+	kind: 'chapter' | 'section'
+	chapterIndex: number
+	subtaskIndex?: number
+	title: string
+	outcome?: string
+	startSeq: number
+	endSeq: number
+}
+
+/**
+ * Pick the oldest completed semantic unit that can be compressed as a whole.
+ *
+ * Units are chosen oldest-first (`endSeq`, then `startSeq`), never include an
+ * active section (`endSeq >= activeStartSeq`), never contain existing tier
+ * summaries (avoiding summary-of-summary), and must satisfy token and pairing
+ * balance gates. A chapter unit supersedes its own section units so a fully
+ * completed chapter is compressed as one unit rather than split.
+ */
+export function planSemanticTransition(
+	nodes: readonly ClassifiedNode[],
+	plan: WindowPlan,
+	units: readonly SemanticUnit[],
+	balancedBefore?: (seq: number) => boolean,
+	balancedAfter?: (seq: number) => boolean,
+	activeStartSeq?: number | null,
+): Transition | null {
+	if (!Array.isArray(units) || units.length === 0) return null
+	const before = balancedBefore ?? (() => true)
+	const after = balancedAfter ?? (() => true)
+	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
+
+	const chapterUnitIndices = new Set<number>()
+	for (const unit of units) {
+		if (unit && unit.kind === 'chapter') chapterUnitIndices.add(unit.chapterIndex)
+	}
+
+	const candidates = units
+		.filter(
+			(unit): unit is SemanticUnit =>
+				unit !== null &&
+				typeof unit === 'object' &&
+				typeof unit.startSeq === 'number' &&
+				typeof unit.endSeq === 'number' &&
+				Number.isFinite(unit.startSeq) &&
+				Number.isFinite(unit.endSeq) &&
+				unit.endSeq >= unit.startSeq,
+		)
+		.filter((unit) => !(unit.kind === 'section' && chapterUnitIndices.has(unit.chapterIndex)))
+		.filter(
+			(unit) =>
+				typeof activeStartSeq !== 'number' ||
+				!Number.isFinite(activeStartSeq) ||
+				unit.endSeq < activeStartSeq,
+		)
+		.sort((a, b) => a.endSeq - b.endSeq || a.startSeq - b.startSeq)
+
+	for (const unit of candidates) {
+		const span = nodes
+			.filter((node) => node.seq >= unit.startSeq && node.seq <= unit.endSeq)
+			.sort((a, b) => a.seq - b.seq)
+		if (span.length === 0) continue
+		// Do not re-summarize an existing tier or cut through a system node.
+		if (span.some((node) => node.kind !== 'work')) continue
+		const first = span[0]
+		const last = span[span.length - 1]
+		if (!before(first.seq) || !after(last.seq)) continue
+		const fromTok = span.reduce((total, node) => total + node.tokens, 0)
+		if (fromTok <= 0 || fromTok < floor) continue
+
+		const semantic: SemanticAnchor = {
+			kind: unit.kind,
+			chapterIndex: unit.chapterIndex,
+			...(unit.subtaskIndex !== undefined ? { subtaskIndex: unit.subtaskIndex } : {}),
+			title: unit.title,
+			...(unit.outcome !== undefined && unit.outcome !== '' ? { outcome: unit.outcome } : {}),
+		}
+		const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
+		return {
+			op: 'demote',
+			start: first.seq,
+			end: last.seq,
+			to,
+			fromTok,
+			fromCount: span.length,
+			semantic,
+		}
+	}
+	return null
+}
+
+/**
+ * Fallback transition when total accounted tokens exceed the window cap even
+ * though {@link planNextTransition} returned null (e.g. work sits inside its
+ * own budget and tier nodes are not mergeable). Demotes the oldest balanced
+ * work span worth summarizing, using the same destination tier rule as
+ * `planDemote`: `LIGHT` when enabled, otherwise `MID`.
+ */
+export function planOverBudgetDemote(
+	nodes: readonly ClassifiedNode[],
+	plan: WindowPlan,
+	balancedBefore?: (seq: number) => boolean,
+	balancedAfter?: (seq: number) => boolean,
+): Transition | null {
+	const before = balancedBefore ?? (() => true)
+	const after = balancedAfter ?? (() => true)
+	const workIdx: number[] = []
+	for (let i = 0; i < nodes.length; i += 1) if (nodes[i].kind === 'work') workIdx.push(i)
+	if (workIdx.length === 0) return null
+
+	const startIdx = workIdx[0]
+	if (!before(nodes[startIdx].seq)) return null
+
+	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
+	let acc = 0
+	let endIdx = -1
+	for (const i of workIdx) {
+		acc += nodes[i].tokens
+		if (acc >= floor && after(nodes[i].seq)) {
+			endIdx = i
+			break
+		}
+	}
+	if (endIdx < 0) return null
+
+	const span = nodes.slice(startIdx, endIdx + 1)
+	if (span.length === 0) return null
+	const fromTok = span.reduce((total, node) => total + node.tokens, 0)
+	if (fromTok <= 0 || fromTok < floor) return null
 
 	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
 	return {

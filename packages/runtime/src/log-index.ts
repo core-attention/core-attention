@@ -5,7 +5,7 @@
  * @module @core-attention/runtime/log-index
  */
 
-import { BM25Index, isOffloadText, truncateForWindow } from '@core-attention/core'
+import { BM25Index, isOffloadText, isRecallBlockText, truncateForWindow } from '@core-attention/core'
 import type { CanonicalEvent, Retriever, RetrieverFactory, RetrieverMatch, SessionLogPort } from '@core-attention/core'
 
 export const EXCERPT_CHARS = 700
@@ -252,11 +252,12 @@ export class LogIndex {
 		for (let seq = state.scannedTo; seq < total; seq += 1) {
 			const event = log.eventAt(seq)
 			if (!event || !INDEXED_EVENTS.has(event.kind)) continue
+			if (event.injected === true) continue
 			if ((event.kind === 'tool/call' || event.kind === 'tool/result') && event.name && NON_INDEXED_TOOLS.has(event.name)) {
 				continue
 			}
 			const text = renderCanonicalEventText(event)
-			if (!text || isOffloadText(text)) continue
+			if (!text || isOffloadText(text) || isRecallBlockText(text)) continue
 			out.push({ id: String(seq), seq, type: event.kind, name: event.name, text })
 		}
 		return out

@@ -9,6 +9,7 @@ Core Attention treats an agent's context window as a **workbench, not an archive
 - **Bounded LOD pyramid in the window** (`HEAVY` → `MID` → `LIGHT` → verbatim `work`) with oldest-first LSM merges to preserve provider prefix caches.
 - **Lossless verbatim archive in the session log** — forgetting is a downgrade, never destruction, backed by BM25 × salience recall (`search_history` / `read_history`) and signature-gated Channel-1 auto-injection.
 - **Deterministic convergence & safety guards** — hysteresis growth floor, saturation/fruitless gates, per-turn budgets, hard prefix/tail guards, ingress tool-output offloading, and trust-boundary framing.
+- **Task-plan-aware semantic compaction** — `update_task_plan` records a goal → chapters → subtasks plan; under token pressure compaction stays oldest-first and prefers a completed whole chapter (or completed subtask) as one labeled unit with its outcome, keeps the active subtask verbatim unless urgent, and falls back to ordinary pressure compaction when no plan is present.
 
 ## Monorepo Architecture
 

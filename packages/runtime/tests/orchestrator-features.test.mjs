@@ -229,7 +229,11 @@ test('session freeze skips handlePressure entirely and can be resumed', async ()
 	const orchestrator = new AttentionOrchestrator({ settings })
 	const host = makeHost({
 		sessionId: 'sess-freeze',
-		events: [{ seq: 0, kind: 'user/message', text: 'needle alpha-991' }],
+		events: [
+			{ seq: 0, kind: 'user/message', text: 'needle alpha-991' },
+			{ seq: 1, kind: 'tool/result', name: 'bash', text: 'current tool output' },
+			{ seq: 2, kind: 'user/message', text: 'archived needle alpha-991 detail' },
+		],
 		surface: [
 			{ seq: 0, tokens: 200, kind: 'work', tier: null, type: 'user/message' },
 			{ seq: 1, tokens: 200, kind: 'work', tier: null, type: 'tool/result' },
