@@ -8,14 +8,13 @@
  * before importing the compiled engine.
  */
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
+import { register } from 'node:module'
 import { describe, it } from 'node:test'
 
 const STUB_SOURCE = `
-export const captured = { config: undefined }
 export default class BasicCompactionEngine {
 	constructor(ctx, config = {}) {
-		captured.config = config
+		globalThis.__coreAttentionBasicConfig = config
 		this.ctx = ctx
 	}
 }
@@ -39,28 +38,22 @@ export function toolPairingBalancedBefore() { return true }
 export function toolPairingBalancedAfter() { return true }
 `
 
-const CAPTURED = { config: undefined }
-registerHooks({
-	resolve(specifier, context, nextResolve) {
-		if (specifier === '@deepseek-ai/dsh-compaction-basic') {
-			const source = STUB_SOURCE.replace(
-				'captured.config = config',
-				'globalThis.__coreAttentionBasicConfig = config',
-			)
-			return { url: 'data:text/javascript,' + encodeURIComponent(source), shortCircuit: true }
-		}
-		if (specifier === '@deepseek-ai/dsh-llm') {
-			return { url: 'data:text/javascript,' + encodeURIComponent(LLM_STUB_SOURCE), shortCircuit: true }
-		}
-		if (specifier === '@deepseek-ai/schemastery') {
-			return { url: 'data:text/javascript,' + encodeURIComponent(SCHEMASTERY_STUB_SOURCE), shortCircuit: true }
-		}
-		if (specifier === '@deepseek-ai/dsh-compaction') {
-			return { url: 'data:text/javascript,' + encodeURIComponent(COMPACTION_STUB_SOURCE), shortCircuit: true }
-		}
-		return nextResolve(specifier, context)
-	},
-})
+const LOADER_SOURCE = `
+const STUBS = ${JSON.stringify({
+	'@deepseek-ai/dsh-compaction-basic': 'data:text/javascript,' + encodeURIComponent(STUB_SOURCE),
+	'@deepseek-ai/dsh-llm': 'data:text/javascript,' + encodeURIComponent(LLM_STUB_SOURCE),
+	'@deepseek-ai/schemastery': 'data:text/javascript,' + encodeURIComponent(SCHEMASTERY_STUB_SOURCE),
+	'@deepseek-ai/dsh-compaction': 'data:text/javascript,' + encodeURIComponent(COMPACTION_STUB_SOURCE),
+})};
+export async function resolve(specifier, context, nextResolve) {
+	if (Object.hasOwn(STUBS, specifier)) {
+		return { url: STUBS[specifier], shortCircuit: true }
+	}
+	return nextResolve(specifier, context)
+}
+`
+
+register('data:text/javascript,' + encodeURIComponent(LOADER_SOURCE))
 
 const { default: CoreAttentionDshEngine } = await import('../dist/engine.js')
 
