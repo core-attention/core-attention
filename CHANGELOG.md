@@ -2,6 +2,12 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.5.1] - 2027-01-02
+
+### Hotfix: DSH Tool Schema Activation
+- **Fixed `@core-attention/dsh` activation failure (`JsonSchemaError`) on `update_task_plan`**: replaced invalid `{ type: 'union', items: [...] }` nodes in `parameters.chapters.items.properties.subtasks.items` and `parameters.subtasks.items` with `@deepseek-ai/dsh-tools`-compliant `{ oneOf: [...] }`.
+- **Added DSH JSON Schema conformance test**: `packages/adapter-dsh/tests/task-plan.test.mjs` now recursively verifies that every `update_task_plan` parameter and output schema node conforms to `@deepseek-ai/dsh-tools`'s `runSchemaCompiler` rules.
+
 ## [0.5.0] - 2027-01-02
 
 ### LOD-Scoped Incremental Task Plan (Zero Prefix-Cache Cost)

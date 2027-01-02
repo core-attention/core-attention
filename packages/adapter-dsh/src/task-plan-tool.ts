@@ -146,8 +146,7 @@ export function createUpdateTaskPlanDefinition(
 							description:
 								'1-12 subtasks in this chapter: a short title string, or an object with title and optional status/outcome.',
 							items: {
-								type: 'union',
-								items: [
+								oneOf: [
 									{
 										type: 'string',
 										description: 'Short subtask title (non-empty, <= 80 chars); defaults to pending (first defaults to active).',
@@ -191,8 +190,7 @@ export function createUpdateTaskPlanDefinition(
 				description:
 					'For op="add_chapter" / op="revise": 1-12 subtasks (short strings, or { title, status?, outcome? }).',
 				items: {
-					type: 'union',
-					items: [
+					oneOf: [
 						{
 							type: 'string',
 							description: 'Short subtask title (non-empty, <= 80 chars).',

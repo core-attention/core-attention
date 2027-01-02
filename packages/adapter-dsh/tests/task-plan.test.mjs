@@ -263,6 +263,41 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 		assert.equal(typeof debug[0].durationMs, 'number')
 	})
 
+	it('declares only DSH-tools-supported JSON schema constructs (no type:"union")', () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const definition = createUpdateTaskPlanDefinition(orchestrator)
+		const ALLOWED_TYPES = new Set(['string', 'number', 'integer', 'boolean', 'null', 'array', 'object', 'json'])
+
+		const validateNode = (node, path, allowRequired = false) => {
+			assert.ok(node && typeof node === 'object' && !Array.isArray(node), `${path} must be an object`)
+			if (!allowRequired) {
+				assert.equal(Object.hasOwn(node, 'required'), false, `${path} cannot set required outside property map`)
+			}
+			if (Object.hasOwn(node, 'oneOf')) {
+				assert.equal(Object.hasOwn(node, 'type'), false, `${path} cannot declare both type and oneOf`)
+				assert.ok(Array.isArray(node.oneOf) && node.oneOf.length >= 2, `${path}.oneOf must have >= 2 branches`)
+				node.oneOf.forEach((branch, idx) => validateNode(branch, `${path}.oneOf[${idx}]`, false))
+				return
+			}
+			assert.ok(ALLOWED_TYPES.has(node.type), `${path}.type (${String(node.type)}) is not supported by @deepseek-ai/dsh-tools`)
+			if (node.type === 'object') {
+				assert.equal(typeof node.additionalProperties, 'boolean', `${path}.additionalProperties must be boolean`)
+				if (node.properties) {
+					for (const [k, prop] of Object.entries(node.properties)) {
+						validateNode(prop, `${path}.properties.${k}`, true)
+					}
+				}
+			} else if (node.type === 'array' && node.items) {
+				validateNode(node.items, `${path}.items`, false)
+			}
+		}
+
+		for (const [k, prop] of Object.entries(definition.parameters)) {
+			validateNode(prop, `parameters.${k}`, true)
+		}
+		validateNode(definition.output.schema, 'output.schema', false)
+	})
+
 	it('requires an active session for execution', async () => {
 		const orchestrator = new AttentionOrchestrator({ config: {} })
 		const definition = createUpdateTaskPlanDefinition(orchestrator)

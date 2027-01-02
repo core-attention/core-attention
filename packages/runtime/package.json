@@ -1,6 +1,6 @@
 {
   "name": "@core-attention/runtime",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Harness-agnostic attention orchestrator, incremental BM25+salience recall index, core memory store, and rotating audit ledger.",
   "license": "SEE LICENSE IN LICENSE",
   "author": "Core Attention Contributors (jdjingdian)",
