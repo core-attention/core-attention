@@ -9,7 +9,7 @@ Core Attention 将模型的上下文窗口视为**工作台（Workbench），而
 - **窗口内有界 LOD 摘要金字塔**（`HEAVY` → `MID` → `LIGHT` → 逐字 `work`）：采用最旧优先（oldest-first）的 LSM 风格合并，最大程度保住云端与推理引擎的前缀 KV 缓存；支持按模型上下文窗口自动降档（1M 用 `ultra`，128K 自动降为 `fusion`，64K 自动降为 `tight`）、零 LLM 消耗的抽取式本地折叠（`localFold`）及原始日志事实锚点防二次摘要衰减。
 - **会话日志全量无损归档与精确召回**：遗忘只是**降级（Downgrade）**，而非销毁。底层基于 Okapi BM25 × 时序/角色显著度（`search_history` / `read_history`），支持可选的开放 `/v1/embeddings` 向量混合召回（RRF 融合、超长文档蒸馏后嵌入、故障自动无损降级回 BM25）与签名去重 Channel-1 自动注入。
 - **确定性收敛与安全护栏**：迟滞增长阈值（`growthFloorTokens`）、饱和/无效门控、单轮迁移预算、前缀/尾部硬保护、超大工具输出入站卸载（Ingress Offloading）及不可信内容信任边界包裹。
-- **任务计划感知的语义压缩**：`update_task_plan` 记录 主线目标 → 章节 → 小节 的计划；token 压力下压缩保持 oldest-first，优先以“已完成的大章节”（其次已完成小节）作为带 outcome 的整体单元并打上章节/小节标签，非紧急时不切割进行中小节；无计划时回退普通压力压缩。
+- **任务计划感知的语义压缩**：增量式 `update_task_plan`（`init` → `advance` → `add_chapter` → `revise` / `history`）记录 主线目标 → 章节 → 小节，支持最多 128 章节，并在对话尾部返回 O(1) 有界的 `[TASK PLAN FOCUS]` 视图（0% System Prompt KV 前缀缓存失效；已归档章节的 outcome 仍可通过 `search_history` 无损召回）。token 压力下压缩保持 oldest-first，优先以“已完成的大章节”（其次已完成小节）作为带 outcome 的整体单元并打上章节/小节标签，非紧急时不切割进行中小节；无计划时回退普通压力压缩。
 
 ## 窗口预算预设
 

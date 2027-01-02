@@ -3,13 +3,28 @@
  * append-only session log (`update_task_plan` tool calls).
  *
  * Mirrors `CoreMemoryStore`: no external state, incremental scan, fail-open on
- * malformed input.
+ * malformed input. Supports both legacy full-plan replacement and the
+ * incremental low-token ops (`init`, `advance`, `add_chapter`, `revise`,
+ * `history`) added in v0.5.0.
  *
  * @module @core-attention/runtime/plan-store
  */
 
-import { PLAN_TOOL, validateTaskPlan } from '@core-attention/core'
-import type { PlanItemStatus, SessionLogPort, TaskPlan } from '@core-attention/core'
+import {
+	PLAN_TOOL,
+	applyTaskPlanOp,
+	estimateTokens,
+	parseTaskPlanOp,
+	renderPlanFocusBlock,
+	renderPlanHistory,
+} from '@core-attention/core'
+import type {
+	PlanBoundarySummary,
+	PlanItemStatus,
+	SessionLogPort,
+	TaskPlan,
+	TaskPlanOp,
+} from '@core-attention/core'
 
 export interface PlanBoundary {
 	kind: 'chapter' | 'subtask'
@@ -27,6 +42,30 @@ export interface PlanState {
 	boundaries: PlanBoundary[]
 	/** Start seq of the currently active subtask (protected from non-urgent cuts). */
 	activeStartSeq: number | null
+}
+
+/** Result of evaluating one `update_task_plan` operation against a session log. */
+export interface PlanEvalResult {
+	ok: boolean
+	op?: TaskPlanOp['op']
+	mutated: boolean
+	plan?: TaskPlan
+	boundaries?: PlanBoundary[]
+	focusBlock: string
+	historyBlock?: string
+	tokens: number
+	chapters: number
+	subtasks: number
+	error?: string
+}
+
+export interface PlanEvalOptions {
+	/**
+	 * Tool call id of the in-flight `update_task_plan` call (already appended to
+	 * the log by the DSH assistant/message). That call is skipped when building
+	 * the pre-op state so the operation is applied exactly once.
+	 */
+	excludeCallId?: string
 }
 
 interface SessionPlanState {
@@ -57,12 +96,51 @@ function isStatus(value: unknown): value is PlanItemStatus {
 	return value === 'pending' || value === 'active' || value === 'done'
 }
 
+function countSubtasks(plan: TaskPlan): number {
+	let total = 0
+	for (const chapter of plan.chapters) total += chapter.subtasks.length
+	return total
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+/**
+ * Parse raw `update_task_plan` tool arguments (a JSON string, or an already
+ * decoded object) into a canonical incremental {@link TaskPlanOp}. Returns
+ * `null` on malformed input.
+ */
+export function parsePlanOpArguments(raw: unknown): TaskPlanOp | null {
+	let decoded: unknown
+	if (typeof raw === 'string') {
+		if (raw.length === 0) return null
+		try {
+			decoded = JSON.parse(raw) as unknown
+		} catch {
+			return null
+		}
+	} else {
+		decoded = raw
+	}
+	const parsed = parseTaskPlanOp(decoded)
+	return parsed.ok ? parsed.op : null
+}
+
+/** Legacy helper: parse a full `{ goal, chapters }` plan from raw arguments. */
 export function parsePlanArguments(raw: unknown): TaskPlan | null {
 	if (typeof raw !== 'string' || raw.length === 0) return null
 	try {
 		const parsed = JSON.parse(raw) as unknown
-		const validation = validateTaskPlan(parsed)
-		return validation.ok ? validation.plan : null
+		if (!isRecord(parsed)) return null
+		const op = parsePlanOpArguments(parsed)
+		if (!op) return null
+		if (op.op === 'replace') return { goal: op.goal, chapters: op.chapters }
+		if (op.op === 'init') {
+			const applied = applyTaskPlanOp(null, op)
+			return applied.ok ? applied.plan : null
+		}
+		return null
 	} catch {
 		return null
 	}
@@ -246,6 +324,102 @@ function deriveState(state: SessionPlanState): PlanState | null {
 	return { plan, boundaries, activeStartSeq }
 }
 
+/** Composite key used by {@link exportBoundaries} / {@link importBoundaries}. */
+const BOUNDARY_KEY = '__boundaryKey__'
+
+/** Attach deterministic per-boundary keys so chapters and subtasks never collide. */
+function exportBoundaries(boundaries: readonly PlanBoundary[]): PlanBoundarySummary[] {
+	const seen = new Map<string, number>()
+	return boundaries.map((boundary) => {
+		const base = `${boundary.kind}:${boundary.chapterIndex}:${boundary.subtaskIndex ?? -1}`
+		const ordinal = seen.get(base) ?? 0
+		seen.set(base, ordinal + 1)
+		return {
+			kind: boundary.kind,
+			chapterIndex: boundary.chapterIndex,
+			...(boundary.subtaskIndex !== undefined ? { subtaskIndex: boundary.subtaskIndex } : {}),
+			startSeq: boundary.startSeq,
+			endSeq: boundary.endSeq,
+			...(boundary.outcome !== undefined ? { outcome: boundary.outcome } : {}),
+			[BOUNDARY_KEY]: `${base}#${ordinal}`,
+		} as PlanBoundarySummary
+	})
+}
+
+/**
+ * Scan `log` from `0` to `total` into `state`, optionally skipping one
+ * in-flight `update_task_plan` tool call. Malformed or unknown ops are ignored
+ * fail-open.
+ */
+function scanLog(
+	log: SessionLogPort,
+	state: SessionPlanState,
+	total: number,
+	options: { skipCallId?: string; skipSeq?: number } = {},
+): void {
+	const { skipCallId, skipSeq } = options
+	for (let seq = 0; seq < total; seq += 1) {
+		if (skipSeq !== undefined && seq === skipSeq) continue
+		let event
+		try {
+			event = log.eventAt(seq)
+		} catch {
+			continue
+		}
+		if (!event || event.kind !== 'tool/call' || event.name !== PLAN_TOOL) continue
+		if (skipCallId !== undefined && event.callId === skipCallId) continue
+		const op = parsePlanOpArguments(event.arguments)
+		if (!op) continue
+		try {
+			const applied = applyTaskPlanOp(state.plan, op)
+			if (!applied.ok || !applied.mutated) continue
+			applyUpdate(state, applied.plan, seq)
+		} catch {
+			// Fail-open: keep the previous valid plan state.
+		}
+	}
+	state.scannedTo = total
+}
+
+/**
+ * Locate the `update_task_plan` tool/call that is currently in flight: the
+ * most recent such call that has no matching `tool/result` after it yet.
+ * Returns its seq and callId (if present), or `null` when none is pending.
+ */
+function findInFlightPlanCall(
+	log: SessionLogPort,
+	total: number,
+	excludeCallId?: string,
+): { seq: number; callId?: string } | null {
+	let lastCallSeq = -1
+	let lastCallId: string | undefined
+	for (let seq = 0; seq < total; seq += 1) {
+		let event
+		try {
+			event = log.eventAt(seq)
+		} catch {
+			continue
+		}
+		if (!event) continue
+		if (event.kind === 'tool/call' && event.name === PLAN_TOOL) {
+			lastCallSeq = seq
+			lastCallId = event.callId
+			continue
+		}
+		if (
+			event.kind === 'tool/result' &&
+			lastCallSeq !== -1 &&
+			(event.callId !== undefined ? event.callId === lastCallId : event.name === PLAN_TOOL)
+		) {
+			lastCallSeq = -1
+			lastCallId = undefined
+		}
+	}
+	if (lastCallSeq === -1) return null
+	if (excludeCallId !== undefined && lastCallId !== excludeCallId) return null
+	return { seq: lastCallSeq, ...(lastCallId !== undefined ? { callId: lastCallId } : {}) }
+}
+
 export class PlanStore {
 	readonly sessions = new Map<string, SessionPlanState>()
 	updates = 0
@@ -264,6 +438,10 @@ export class PlanStore {
 	 * Scan newly appended `update_task_plan` tool calls and return the latest
 	 * plan plus its completed boundaries. Returns `null` when no valid plan has
 	 * ever been recorded. Never throws: malformed entries are ignored.
+	 *
+	 * Each call is replayed as an incremental op (`init` / `advance` /
+	 * `add_chapter` / `revise` / `replace`); non-mutating ops (`history`) leave
+	 * the plan and boundary timings untouched.
 	 */
 	get(log: SessionLogPort): PlanState | null {
 		let state: SessionPlanState
@@ -283,10 +461,13 @@ export class PlanStore {
 				continue
 			}
 			if (!event || event.kind !== 'tool/call' || event.name !== PLAN_TOOL) continue
-			const plan = parsePlanArguments(event.arguments)
-			if (!plan) continue
+			const op = parsePlanOpArguments(event.arguments)
+			if (!op) continue
 			try {
-				applyUpdate(state, plan, seq)
+				const applied = applyTaskPlanOp(state.plan, op)
+				if (!applied.ok) continue
+				if (!applied.mutated) continue
+				applyUpdate(state, applied.plan, seq)
 				this.updates += 1
 			} catch {
 				// Fail-open: keep the previous valid plan state.
@@ -296,7 +477,121 @@ export class PlanStore {
 		return deriveState(state)
 	}
 
+	/**
+	 * Evaluate one `update_task_plan` operation against the session log,
+	 * applying it exactly once to the pre-call plan state and rendering the
+	 * compact LOD focus view (or the full history directory for `history`).
+	 *
+	 * When the in-flight call is already appended to `log` (DSH appends the
+	 * assistant/message before `tool.execute()`), it is skipped while building
+	 * the pre-call state so the op is not double-applied.
+	 */
+	evaluateOperation(
+		log: SessionLogPort | null | undefined,
+		input: unknown,
+		options: PlanEvalOptions = {},
+	): PlanEvalResult {
+		const parsed = parseTaskPlanOp(input)
+		if (!parsed.ok) {
+			return {
+				ok: false,
+				mutated: false,
+				focusBlock: '',
+				tokens: 0,
+				chapters: 0,
+				subtasks: 0,
+				error: parsed.reason,
+			}
+		}
+		const op = parsed.op
+
+		if (!log) {
+			const applied = applyTaskPlanOp(null, op)
+			if (!applied.ok) {
+				return {
+					ok: false,
+					op: op.op,
+					mutated: false,
+					focusBlock: '',
+					tokens: 0,
+					chapters: 0,
+					subtasks: 0,
+					error: applied.reason,
+				}
+			}
+			const focusBlock = renderPlanFocusBlock(applied.plan)
+			return {
+				ok: true,
+				op: op.op,
+				mutated: applied.mutated,
+				plan: applied.plan,
+				boundaries: [],
+				focusBlock,
+				...(op.op === 'history' ? { historyBlock: renderPlanHistory(applied.plan) } : {}),
+				tokens: estimateTokens(focusBlock),
+				chapters: applied.plan.chapters.length,
+				subtasks: countSubtasks(applied.plan),
+			}
+		}
+
+		const total = Number.isFinite(Number(log.length)) ? Math.max(0, Number(log.length)) : 0
+		const inFlight = findInFlightPlanCall(log, total, options.excludeCallId)
+		const preState = createSessionState()
+		scanLog(log, preState, total, {
+			...(inFlight !== null ? { skipSeq: inFlight.seq } : {}),
+			...(options.excludeCallId !== undefined ? { skipCallId: options.excludeCallId } : {}),
+		})
+
+		const applied = applyTaskPlanOp(preState.plan, op)
+		if (!applied.ok) {
+			return {
+				ok: false,
+				op: op.op,
+				mutated: false,
+				focusBlock: '',
+				tokens: 0,
+				chapters: 0,
+				subtasks: 0,
+				error: applied.reason,
+			}
+		}
+
+		const postState = createSessionState()
+		copySessionState(preState, postState)
+		const postSeq = inFlight !== null ? inFlight.seq : total
+		if (applied.mutated) applyUpdate(postState, applied.plan, postSeq)
+		const derived = deriveState(postState) ?? { plan: applied.plan, boundaries: [], activeStartSeq: null }
+		const boundarySummaries = exportBoundaries(derived.boundaries)
+
+		const focusBlock = renderPlanFocusBlock(applied.plan, { boundaries: boundarySummaries })
+		const historyBlock =
+			op.op === 'history' ? renderPlanHistory(applied.plan, boundarySummaries) : undefined
+
+		const tokens = estimateTokens(focusBlock)
+		return {
+			ok: true,
+			op: op.op,
+			mutated: applied.mutated,
+			plan: applied.plan,
+			boundaries: derived.boundaries,
+			focusBlock,
+			...(historyBlock !== undefined ? { historyBlock } : {}),
+			tokens,
+			chapters: applied.plan.chapters.length,
+			subtasks: countSubtasks(applied.plan),
+		}
+	}
+
 	forget(sessionId: string): void {
 		this.sessions.delete(String(sessionId))
 	}
+}
+
+function copySessionState(source: SessionPlanState, target: SessionPlanState): void {
+	target.scannedTo = source.scannedTo
+	target.plan = source.plan
+	target.lastUpdateSeq = source.lastUpdateSeq
+	for (const [key, value] of source.chapterStart) target.chapterStart.set(key, value)
+	for (const [key, value] of source.subtaskStart) target.subtaskStart.set(key, value)
+	for (const [key, value] of source.subtaskDoneAt) target.subtaskDoneAt.set(key, value)
 }

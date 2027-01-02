@@ -512,3 +512,193 @@ describe('Core Attention harness conformance suite', () => {
 		assert.doesNotThrow(() => syncThrowOrch.observeStep(throwHost), 'throwing warm() is caught fail-open')
 	})
 })
+
+describe('Core Attention v0.5.0 incremental Task Plan invariants', () => {
+	it('keeps [TASK PLAN FOCUS] O(1)-bounded across unbounded multi-chapter init → advance → add_chapter → revise → history', () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const events = []
+		const log = {
+			id: 'plan-unbounded',
+			get length() {
+				return events.length
+			},
+			eventAt(seq) {
+				return events[seq] ?? null
+			},
+		}
+		const pushCall = (payload) => {
+			const seq = events.length
+			const callId = `call-${seq}`
+			events.push({ seq, kind: 'tool/call', name: 'update_task_plan', callId, arguments: JSON.stringify(payload) })
+			events.push({
+				seq: events.length,
+				kind: 'tool/result',
+				name: 'update_task_plan',
+				text: 'ok',
+				callId,
+			})
+			return seq
+		}
+
+		// init with 10 chapters, then advance through 10 chapters → 20 subtask advances.
+		const chapters = Array.from({ length: 10 }, (_, i) => ({
+			title: `Chapter ${i + 1}`,
+			subtasks: [`C${i + 1}-S1`, `C${i + 1}-S2`],
+		}))
+		pushCall({ op: 'init', goal: 'unbounded multi-chapter task plan', chapters })
+
+		let lastFocus = ''
+		for (let i = 0; i < 20; i += 1) {
+			const res = orchestrator.updateTaskPlan({ op: 'advance', outcome: `done milestone ${i + 1}` }, log)
+			assert.equal(res.ok, true, `advance ${i + 1} is valid`)
+			assert.equal(res.focusBlock.length > 0, true)
+			lastFocus = res.focusBlock
+			assert.ok(
+				res.tokens <= 384,
+				`focus block stays <= 384 tokens after ${i + 1} advances (got ${res.tokens})`,
+			)
+			pushCall({ op: 'advance', outcome: `done milestone ${i + 1}` })
+		}
+
+		// After advancing through all 10 chapters (plan now fully done), archive line + O(1) view holds.
+		assert.ok(lastFocus.includes('[TASK PLAN FOCUS]'))
+		assert.ok(lastFocus.includes('Goal: unbounded multi-chapter task plan'))
+		assert.ok(/Archived: Ch\.1-Ch\.\d+/.test(lastFocus), 'earlier chapters archive into a single counter line')
+		assert.ok(lastFocus.includes('Recent: [done]'), 'recent 1-2 completed chapters render as one-line summaries')
+		assert.ok(/\(seq \d+\.\.\d+\)/.test(lastFocus), 'recent completed chapters carry seq ranges')
+
+		// add_chapter extends an open-ended task and keeps the focus block bounded.
+		const addRes = orchestrator.updateTaskPlan(
+			{ op: 'add_chapter', title: 'Chapter 11', subtasks: ['C11-S1'] },
+			log,
+		)
+		assert.equal(addRes.ok, true)
+		assert.ok(addRes.chapters === 11)
+		assert.ok(addRes.tokens <= 384)
+		pushCall({ op: 'add_chapter', title: 'Chapter 11', subtasks: ['C11-S1'] })
+
+		// revise adjusts an upcoming chapter by 1-based index.
+		const revRes = orchestrator.updateTaskPlan(
+			{ op: 'revise', chapter: 11, title: 'Chapter 11 (revised)' },
+			log,
+		)
+		assert.equal(revRes.ok, true)
+		assert.ok(revRes.tokens <= 384)
+		pushCall({ op: 'revise', chapter: 11, title: 'Chapter 11 (revised)' })
+
+		// history returns the full one-line chapter directory on demand without mutating the plan.
+		const histRes = orchestrator.updateTaskPlan({ op: 'history' }, log)
+		assert.equal(histRes.ok, true)
+		assert.equal(histRes.mutated, false)
+		assert.ok(histRes.historyBlock.includes('[TASK PLAN HISTORY]'))
+		assert.ok(histRes.historyBlock.includes('Ch.11'))
+		assert.ok(histRes.historyBlock.includes('Chapter 11 (revised)'))
+	})
+
+	it('keeps renderProtocol(log) byte-for-byte identical across all plan mutations (0% System Prompt KV prefix invalidation)', () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const events = []
+		const log = {
+			id: 'plan-protocol-stability',
+			get length() {
+				return events.length
+			},
+			eventAt(seq) {
+				return events[seq] ?? null
+			},
+		}
+		const pushCall = (payload) => {
+			const seq = events.length
+			const callId = `call-${seq}`
+			events.push({ seq, kind: 'tool/call', name: 'update_task_plan', callId, arguments: JSON.stringify(payload) })
+			events.push({
+				seq: events.length,
+				kind: 'tool/result',
+				name: 'update_task_plan',
+				text: 'ok',
+				callId,
+			})
+		}
+
+		const baseline = orchestrator.renderProtocol(log)
+
+		pushCall({ op: 'init', goal: 'stable protocol test', chapters: [{ title: 'Ch1', subtasks: ['S1', 'S2'] }] })
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'init leaves system prompt identical')
+
+		orchestrator.updateTaskPlan({ op: 'advance', outcome: 's1 done' }, log)
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'advance leaves system prompt identical')
+		pushCall({ op: 'advance', outcome: 's1 done' })
+
+		orchestrator.updateTaskPlan({ op: 'advance', outcome: 's2 done' }, log)
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'second advance leaves system prompt identical')
+		pushCall({ op: 'advance', outcome: 's2 done' })
+
+		orchestrator.updateTaskPlan({ op: 'add_chapter', title: 'Ch2', subtasks: ['S3'] }, log)
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'add_chapter leaves system prompt identical')
+		pushCall({ op: 'add_chapter', title: 'Ch2', subtasks: ['S3'] })
+
+		orchestrator.updateTaskPlan({ op: 'revise', chapter: 2, title: 'Ch2 (revised)' }, log)
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'revise leaves system prompt identical')
+		pushCall({ op: 'revise', chapter: 2, title: 'Ch2 (revised)' })
+
+		orchestrator.updateTaskPlan({ op: 'history' }, log)
+		assert.equal(orchestrator.renderProtocol(log), baseline, 'history leaves system prompt identical')
+		pushCall({ op: 'history' })
+	})
+
+	it('archives early chapter outcomes but keeps them indexed and recallable via search_history', () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const events = []
+		const log = {
+			id: 'plan-recall',
+			get length() {
+				return events.length
+			},
+			eventAt(seq) {
+				return events[seq] ?? null
+			},
+		}
+		const pushCall = (payload) => {
+			const seq = events.length
+			const callId = `call-${seq}`
+			events.push({ seq, kind: 'tool/call', name: 'update_task_plan', callId, arguments: JSON.stringify(payload) })
+			events.push({
+				seq: events.length,
+				kind: 'tool/result',
+				name: 'update_task_plan',
+				text: 'ok',
+				callId,
+			})
+		}
+		const pushText = (text) => {
+			const seq = events.length
+			events.push({ seq, kind: 'assistant/message', text })
+		}
+
+		// Build a 10-chapter plan where every chapter has a distinctive outcome recorded in an early advance.
+		const chapters = Array.from({ length: 10 }, (_, i) => ({
+			title: `Chapter ${i + 1}`,
+			subtasks: [`C${i + 1}-S1`],
+		}))
+		pushCall({ op: 'init', goal: 'recall archived outcomes', chapters })
+		for (let i = 0; i < 10; i += 1) {
+			pushText(`work on chapter ${i + 1}`)
+			const outcome = `ARCHIVED-NEEDLE-${String(i + 1).padStart(2, '0')} outcome detail`
+			orchestrator.updateTaskPlan({ op: 'advance', outcome }, log)
+			pushCall({ op: 'advance', outcome })
+			pushText(`finished chapter ${i + 1}`)
+		}
+
+		// The early chapter outcome (Chapter 1) is archived out of the focus block...
+		const focusRes = orchestrator.updateTaskPlan({ op: 'history' }, log)
+		assert.equal(focusRes.ok, true)
+		const focusBlock = focusRes.focusBlock
+		assert.ok(focusBlock.includes('[TASK PLAN FOCUS]'))
+		assert.ok(focusBlock.includes('Archived:'), 'early chapters collapse into the archived counter line')
+
+		// ...but remains indexed and recallable verbatim from the append-only session log.
+		const recall = orchestrator.searchHistory(log, 'ARCHIVED-NEEDLE-01', 5)
+		assert.ok(recall.hits >= 1, 'archived chapter outcome remains indexed for search_history')
+		assert.ok(recall.text.includes('ARCHIVED-NEEDLE-01'), 'search_history returns the archived outcome text')
+	})
+})

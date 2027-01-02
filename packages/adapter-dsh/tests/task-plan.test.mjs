@@ -6,35 +6,102 @@ import { createUpdateTaskPlanDefinition } from '../dist/task-plan-tool.js'
 import { buildSemanticGroundingText, prefixSemanticLabel, semanticLabel } from '../dist/semantic-summary.js'
 
 function makeSession(id = 'tool-session') {
+	const events = []
 	return {
 		id,
-		seq: 0,
+		get seq() {
+			return events.length
+		},
+		events,
 		surface: { nodes: [] },
-		eventAt() {
-			return null
+		eventAt(seq) {
+			return events[seq] ?? null
 		},
 		deriveEventMessage() {
 			return null
+		},
+		/** Simulate DSH appending the assistant/message carrying the tool/call BEFORE execute() runs. */
+		appendPlanCall(callId, payload) {
+			const seq = events.length
+			events.push({
+				type: 'tool/call',
+				data: { name: 'update_task_plan', arguments: JSON.stringify(payload), callId },
+			})
+			return seq
+		},
+		appendPlanResult(callId, text = 'ok') {
+			const seq = events.length
+			events.push({
+				type: 'tool/result',
+				data: { name: 'update_task_plan', message: { content: [{ type: 'text', text }], source: { callId } } },
+			})
+			return seq
+		},
+		appendText(text) {
+			const seq = events.length
+			events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text }] } })
+			return seq
 		},
 		append() {},
 	}
 }
 
 describe('@core-attention/dsh update_task_plan tool definition', () => {
-	it('exposes the expected schema, execution result, and presentCall title', async () => {
+	it('exposes the incremental schema, description, render, and presentCall', async () => {
 		const debug = []
 		const orchestrator = new AttentionOrchestrator({ config: {} })
 		const definition = createUpdateTaskPlanDefinition(orchestrator, { onDebug: (event) => debug.push(event) })
 		assert.equal(definition.name, 'update_task_plan')
-		assert.equal(definition.parameters.goal.required, true)
+		assert.ok(definition.description.includes('op: "init"'))
+		assert.ok(definition.description.includes('op: "advance"'))
+		assert.ok(definition.description.includes('op: "add_chapter"'))
+		assert.ok(definition.description.includes('op: "revise"'))
+		assert.ok(definition.description.includes('op: "history"'))
+		assert.ok(definition.description.includes('[TASK PLAN FOCUS]'))
+		assert.ok(definition.description.includes('0%'))
+
+		// Schema: op enum; goal/chapters are optional (only required for init/replace).
+		assert.equal(definition.parameters.goal.required, undefined)
+		assert.equal(definition.parameters.chapters.required, undefined)
+		assert.deepEqual(definition.parameters.op.enum, [
+			'init',
+			'advance',
+			'add_chapter',
+			'revise',
+			'history',
+			'replace',
+		])
 		assert.equal(definition.parameters.chapters.type, 'array')
 		const subtasks = definition.parameters.chapters.items.properties.subtasks
 		assert.equal(subtasks.type, 'array')
-		assert.deepEqual(subtasks.items.properties.status.enum, ['pending', 'active', 'done'])
-		assert.equal(definition.output.schema.properties.updated.required, true)
+		assert.ok(subtasks.items)
+		assert.equal(definition.parameters.outcome.type, 'string')
+		assert.equal(definition.parameters.title.type, 'string')
+		assert.equal(definition.parameters.subtasks.type, 'array')
+		assert.equal(definition.parameters.activate.type, 'boolean')
+		assert.equal(definition.parameters.chapter.type, 'number')
+
+		const outProps = definition.output.schema.properties
+		assert.equal(outProps.updated.required, true)
+		assert.equal(outProps.tokens.required, true)
+		assert.equal(outProps.chapters.required, true)
+		assert.equal(outProps.subtasks.required, true)
+		assert.equal(outProps.op.type, 'string')
+		assert.equal(outProps.focusBlock.type, 'string')
+		assert.equal(outProps.historyBlock.type, 'string')
 		assert.equal(typeof definition.output.render, 'function')
 		assert.equal(typeof definition.presentCall, 'function')
 
+		// presentCall crisp short titles for each incremental op.
+		assert.equal(definition.presentCall({ op: 'init' }).title, 'Init task plan')
+		assert.equal(definition.presentCall({ op: 'advance' }).title, 'Advance task plan')
+		assert.equal(definition.presentCall({ op: 'add_chapter' }).title, 'Add plan chapter')
+		assert.equal(definition.presentCall({ op: 'revise' }).title, 'Revise task plan')
+		assert.equal(definition.presentCall({ op: 'history' }).title, 'Inspect task plan history')
+		assert.equal(definition.presentCall({ op: 'replace' }).title, 'Update task plan')
+		assert.equal(definition.presentCall({ chapters: [{}, {}] }).title, 'Update task plan')
+
+		// Legacy full replace still works (no op, goal + chapters).
 		const session = makeSession()
 		const result = await definition.execute(
 			{
@@ -52,18 +119,15 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 			{ agent: { session } },
 		)
 		assert.equal(result.updated, true)
+		assert.equal(result.op, 'replace')
 		assert.equal(result.error, undefined)
 		assert.ok(result.tokens > 0)
 		assert.equal(result.chapters, 1)
 		assert.equal(result.subtasks, 2)
+		assert.ok(result.focusBlock.includes('[TASK PLAN FOCUS]'))
 
 		const rendered = definition.output.render({}, result)
-		assert.ok(rendered[0].text.includes('Task plan updated'))
-		assert.ok(rendered[0].text.includes('1 chapters, 2 subtasks'))
-
-		assert.equal(definition.presentCall({ chapters: [{}, {}] }).title, 'Update task plan (2 chapters)')
-		assert.equal(definition.presentCall({ chapters: [{}] }).title, 'Update task plan (1 chapter)')
-		assert.equal(definition.presentCall({}).title, 'Update task plan (0 chapters)')
+		assert.equal(rendered[0].text, result.focusBlock)
 
 		assert.equal(debug.length, 1)
 		assert.equal(debug[0].name, 'update_task_plan')
@@ -74,6 +138,92 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 		const serialized = JSON.stringify(debug)
 		assert.equal(serialized.includes('ship feature'), false, 'debug events do not echo plan content')
 		assert.equal(serialized.includes('o1'), false)
+	})
+
+	it('runs the incremental init → advance → add_chapter → revise → history workflow and renders tail blocks', async () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const definition = createUpdateTaskPlanDefinition(orchestrator)
+		const session = makeSession('incremental-session')
+		const exec = (callId) => ({ agent: { session }, toolCallId: callId })
+
+		// init: subtasks can be short strings; auto-activates Ch.1 subtask 1.
+		const initArgs = {
+			op: 'init',
+			goal: 'ship v0.5.0',
+			chapters: [
+				{ title: 'Ch1', subtasks: ['S1', 'S2'] },
+				{ title: 'Ch2', subtasks: ['S3'] },
+			],
+		}
+		session.appendPlanCall('c-init', initArgs)
+		const initRes = await definition.execute(initArgs, exec('c-init'))
+		session.appendPlanResult('c-init')
+		assert.equal(initRes.updated, true)
+		assert.equal(initRes.op, 'init')
+		assert.equal(initRes.chapters, 2)
+		assert.equal(initRes.subtasks, 3)
+		assert.ok(initRes.focusBlock.includes('[TASK PLAN FOCUS]'))
+		assert.ok(initRes.focusBlock.includes('Active: Ch.1 Ch1'))
+		assert.ok(initRes.focusBlock.includes('[active] S1 <-- focus'))
+		assert.equal(definition.output.render({}, initRes)[0].text, initRes.focusBlock)
+
+		// advance: the in-flight tool/call is already appended to the session (anti-double-advance).
+		session.appendText('work s1')
+		const adv1Args = { op: 'advance', outcome: 'S1 done' }
+		session.appendPlanCall('c-adv-1', adv1Args)
+		const adv1 = await definition.execute(adv1Args, exec('c-adv-1'))
+		session.appendPlanResult('c-adv-1')
+		assert.equal(adv1.updated, true)
+		assert.equal(adv1.op, 'advance')
+		assert.ok(adv1.focusBlock.includes('- [done] S1 — S1 done'))
+		assert.ok(adv1.focusBlock.includes('- [active] S2 <-- focus'), 'S2 is active, not double-advanced')
+
+		// A second advance finishes S2 and completes Ch1 -> Ch2 S3 becomes active.
+		session.appendText('work s2')
+		const adv2Args = { op: 'advance', outcome: 'S2 done' }
+		session.appendPlanCall('c-adv-2', adv2Args)
+		const adv2 = await definition.execute(adv2Args, exec('c-adv-2'))
+		session.appendPlanResult('c-adv-2')
+		assert.ok(adv2.focusBlock.includes('Recent: [done] Ch.1 Ch1 — S1 done | S2 done'))
+		assert.ok(adv2.focusBlock.includes('Active: Ch.2 Ch2'))
+		assert.ok(adv2.focusBlock.includes('[active] S3 <-- focus'))
+
+		// add_chapter: append newly discovered phase (appends without switching focus by default).
+		session.appendText('discovered phase 3')
+		const addArgs = {
+			op: 'add_chapter',
+			title: 'Ch3',
+			subtasks: [{ title: 'S4', status: 'pending' }, { title: 'S5', status: 'pending' }],
+		}
+		session.appendPlanCall('c-add', addArgs)
+		const added = await definition.execute(addArgs, exec('c-add'))
+		session.appendPlanResult('c-add')
+		assert.equal(added.updated, true)
+		assert.equal(added.op, 'add_chapter')
+		assert.equal(added.chapters, 3)
+		assert.equal(added.subtasks, 5)
+
+		// revise: adjust an upcoming chapter by 1-based index.
+		const revArgs = { op: 'revise', chapter: 3, title: 'Ch3 (revised)', subtasks: [{ title: 'S4', status: 'pending' }] }
+		session.appendPlanCall('c-rev', revArgs)
+		const revised = await definition.execute(revArgs, exec('c-rev'))
+		session.appendPlanResult('c-rev')
+		assert.equal(revised.updated, true)
+		assert.equal(revised.op, 'revise')
+		assert.equal(revised.chapters, 3)
+		assert.equal(revised.subtasks, 4)
+
+		// history: full one-line chapter directory, non-mutating.
+		const histArgs = { op: 'history' }
+		session.appendPlanCall('c-hist', histArgs)
+		const hist = await definition.execute(histArgs, exec('c-hist'))
+		session.appendPlanResult('c-hist')
+		assert.equal(hist.updated, false, 'history does not mutate the plan')
+		assert.equal(hist.op, 'history')
+		assert.ok(hist.historyBlock.includes('[TASK PLAN HISTORY]'))
+		assert.ok(hist.historyBlock.includes('Ch.3 [pending] Ch3 (revised)'))
+		const histRendered = definition.output.render({}, hist)
+		assert.equal(histRendered[0].text, hist.historyBlock, 'history render prefers historyBlock')
 	})
 
 	it('returns a structured validation error without mutating the session', async () => {
@@ -101,7 +251,13 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 		assert.ok(rendered[0].text.includes('NOT updated'))
 		assert.ok(rendered[0].text.includes(result.error))
 
-		assert.equal(debug.length, 1)
+		// Advance with no active plan returns an op-tagged structured error.
+		const noPlan = await definition.execute({ op: 'advance', outcome: 'x' }, { agent: { session: makeSession('empty') } })
+		assert.equal(noPlan.updated, false)
+		assert.equal(noPlan.op, 'advance')
+		assert.match(noPlan.error, /no active task plan/i)
+
+		assert.equal(debug.length, 2)
 		assert.equal(debug[0].ok, false)
 		assert.ok(debug[0].error.length > 0)
 		assert.equal(typeof debug[0].durationMs, 'number')

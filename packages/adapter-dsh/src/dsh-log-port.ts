@@ -136,12 +136,19 @@ export class DshSessionLogPort implements SessionLogPort {
 		if (!event || typeof event !== 'object') return null
 
 		if (event.type === 'tool/call') {
+			const callId =
+				(event.data?.message?.source?.callId as string | undefined) ??
+				(event.data?.source && typeof event.data.source === 'object'
+					? ((event.data.source as { callId?: unknown }).callId as string | undefined)
+					: undefined) ??
+				((event.data as { callId?: unknown } | undefined)?.callId as string | undefined)
 			return {
 				seq,
 				kind: 'tool/call',
 				text: '',
 				name: event.data?.name,
 				arguments: typeof event.data?.arguments === 'string' ? event.data.arguments : '',
+				...(typeof callId === 'string' ? { callId } : {}),
 			}
 		}
 

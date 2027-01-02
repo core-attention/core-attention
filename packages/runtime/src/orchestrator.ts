@@ -28,7 +28,6 @@ import {
 	planSemanticTransition,
 	PLAN_TOOL,
 	recallSignature,
-	renderPlanBlock,
 	renderRecallBlock,
 	resolveEffectiveWindow,
 	resolveOffloadPolicy,
@@ -39,7 +38,6 @@ import {
 	tagTier,
 	tierOfText,
 	truncateForWindow,
-	validateTaskPlan,
 	windowCap,
 } from '@core-attention/core'
 import type {
@@ -56,7 +54,6 @@ import type {
 	SemanticUnit,
 	SessionLogPort,
 	SpanCommitResult,
-	TaskPlan,
 	Tier,
 	Transition,
 	WindowPlan,
@@ -68,7 +65,7 @@ import type { DebugLevel } from './debug-log.js'
 import { Ledger } from './ledger.js'
 import { LogIndex, NON_INDEXED_TOOLS, readHistory as readHistoryFromLog, renderHits } from './log-index.js'
 import { PlanStore } from './plan-store.js'
-import type { PlanState } from './plan-store.js'
+import type { PlanEvalOptions, PlanEvalResult, PlanState } from './plan-store.js'
 import { protocolText } from './prompt-protocol.js'
 
 /**
@@ -720,43 +717,38 @@ export class AttentionOrchestrator {
 	}
 
 	/**
-	 * Validate an `update_task_plan` call. State itself is reconstructed from
-	 * the persisted `tool/call` event by {@link PlanStore}; this entry point
-	 * only validates/cleans the arguments and reports the plan size.
+	 * Evaluate an incremental `update_task_plan` operation against the session
+	 * log and return the compact `[TASK PLAN FOCUS]` tail block (or the
+	 * `[TASK PLAN HISTORY]` directory for `op="history"`).
+	 *
+	 * The in-flight call already appended to the log by the host is skipped so
+	 * the operation is applied exactly once (anti-double-advance).
 	 */
 	updateTaskPlan(
-		_log: SessionLogPort,
 		input: unknown,
-	): { updated: boolean; error?: string; tokens: number; chapters: number; subtasks: number } {
-		const validation = validateTaskPlan(input)
-		if (!validation.ok) {
-			return { updated: false, error: validation.reason, tokens: 0, chapters: 0, subtasks: 0 }
-		}
-		const plan = validation.plan
-		const chapters = plan.chapters.length
-		let subtasks = 0
-		for (const chapter of plan.chapters) subtasks += chapter.subtasks.length
-		const block = renderPlanBlock(plan)
-		return { updated: true, tokens: estimateTokens(block), chapters, subtasks }
+		log?: SessionLogPort | null,
+		options?: PlanEvalOptions,
+	): PlanEvalResult {
+		return this.planStore.evaluateOperation(log, input, options)
 	}
 
-	/** Render the always-on CONTEXT PROTOCOL system prompt section. */
+	/**
+	 * Render the always-on CONTEXT PROTOCOL system prompt section.
+	 *
+	 * Passes ONLY core memory to {@link protocolText}: the mutable Task Plan is
+	 * never injected here, so `update_task_plan` calls leave the System Prompt
+	 * byte-for-byte identical (0% KV prefix invalidation).
+	 */
 	renderProtocol(log?: SessionLogPort | null): string {
 		let core = ''
-		let plan: TaskPlan | null = null
 		if (log) {
 			try {
 				core = this.coreMemory.get(log)
 			} catch {
 				core = ''
 			}
-			try {
-				plan = this.planStore.get(log)?.plan ?? null
-			} catch {
-				plan = null
-			}
 		}
-		return protocolText(core, plan)
+		return protocolText(core)
 	}
 
 	private _recordDecision(event: DecisionEvent = {}): void {

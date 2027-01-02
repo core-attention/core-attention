@@ -2,6 +2,15 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.5.0] - 2027-01-02
+
+### LOD-Scoped Incremental Task Plan (Zero Prefix-Cache Cost)
+- **Incremental, low-token `update_task_plan` ops (`@core-attention/core`, `@core-attention/runtime`, `@core-attention/dsh`)**: added `op: "init"` (Step-1 parallel goal + initial chapters, auto-activating Ch.1 subtask 1), `op: "advance"` (1-line outcome, ~30 tokens), `op: "add_chapter"` (open-ended phases, optional `activate`), `op: "revise"` (1-based active/upcoming chapter adjustment), and `op: "history"` (on-demand one-line chapter directory). Legacy full replace (`{ goal, chapters }` / `op: "replace"`) remains supported.
+- **Unbounded continuous-task support**: the plan now holds up to 128 chapters × 12 subtasks, with string or `{ title, status?, outcome? }` subtask inputs.
+- **O(1) tail `[TASK PLAN FOCUS]` view**: every plan call returns a compact LOD block at the conversation tail (archived-chapter counter, recent 1–2 completed chapters with seq ranges, expanded active chapter, next chapter preview) bounded to ≤384 tokens, while the System Prompt protocol section stays byte-for-byte identical (0% KV prefix cache invalidation).
+- **Lossless recall of archived chapters**: earlier chapter outcomes remain indexed in the append-only session log and stay recallable via `search_history`; `op: "history"` yields the full `[TASK PLAN HISTORY]` directory on demand without mutating plan state.
+- **Anti-double-advance live execution**: `DshSessionLogPort` now preserves `callId` on `tool/call` events and the tool passes `excludeCallId` to `PlanStore`, so an in-flight `update_task_plan` call already appended by the host is applied exactly once.
+
 ## [0.4.2] - 2027-01-02
 
 ### Recall Gate & Settings Upgrade Polish
