@@ -65,9 +65,9 @@ export function resolveOffloadPolicy(
 	return policy
 }
 
-/** Whether a text already carries the offload marker (prevents double-offloading). */
+/** Whether a text is an offloaded preview (anchor must start the trimmed text). */
 export function isOffloadText(text: unknown): boolean {
-	return typeof text === 'string' && text.includes(OFFLOAD_TAG)
+	return typeof text === 'string' && text.trimStart().startsWith(OFFLOAD_TAG)
 }
 
 export type OffloadDecisionReason =

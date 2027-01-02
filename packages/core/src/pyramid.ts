@@ -171,6 +171,60 @@ export function planNextTransition(
 	return null
 }
 
+/**
+ * Collect contiguous, strictly-monotonic (by `seq`) work spans from the surface.
+ *
+ * A DSH `replace(start, end)` shadows every surface node with `start <= seq <= end`,
+ * so a transition must only cover a slice that spans strictly increasing seqs
+ * without crossing any tier/system node. When a newer-seq work node (e.g. a
+ * replaced node at seq 905) appears in array order ahead of older work nodes
+ * (seq 442..622), it cannot be included in the same span: the span start/end
+ * would invert. We therefore walk the array once and break runs whenever the
+ * seq decreases or a non-work node intervenes, then choose the earliest
+ * monotonic run that can satisfy `before`/`after`.
+ */
+function contiguousWorkRuns(
+	nodes: readonly ClassifiedNode[],
+	options: { maxEndSeq?: number } = {},
+): Array<{ indices: number[]; startIdx: number; startSeq: number }> {
+	const runs: Array<{ indices: number[]; startIdx: number; startSeq: number }> = []
+	let current: number[] = []
+	const flush = () => {
+		if (current.length === 0) return
+		runs.push({ indices: current, startIdx: current[0], startSeq: nodes[current[0]].seq })
+		current = []
+	}
+	for (let i = 0; i < nodes.length; i += 1) {
+		const node = nodes[i]
+		if (node.kind !== 'work') {
+			flush()
+			continue
+		}
+		if (options.maxEndSeq !== undefined && node.seq > options.maxEndSeq) {
+			flush()
+			continue
+		}
+		if (current.length > 0) {
+			const prev = nodes[current[current.length - 1]]
+			if (!(node.seq > prev.seq)) {
+				// Out-of-order newer-seq node (or duplicate) ahead of older work nodes:
+				// break the run so a start > end transition can never be emitted.
+				flush()
+			}
+		}
+		current.push(i)
+	}
+	flush()
+	return runs
+}
+
+/** Cumulative token sum of the leading work nodes in a run. */
+function runPrefixTokens(nodes: readonly ClassifiedNode[], indices: readonly number[], k: number): number {
+	let total = 0
+	for (let i = 0; i <= k && i < indices.length; i += 1) total += nodes[indices[i]].tokens
+	return total
+}
+
 function planDemote(
 	nodes: readonly ClassifiedNode[],
 	plan: WindowPlan,
@@ -179,44 +233,43 @@ function planDemote(
 	after: (seq: number) => boolean,
 	maxEndSeq?: number,
 ): Transition | null {
-	const workIdx: number[] = []
-	for (let i = 0; i < nodes.length; i += 1) {
-		if (nodes[i].kind !== 'work') continue
-		if (maxEndSeq !== undefined && nodes[i].seq > maxEndSeq) continue
-		workIdx.push(i)
-	}
-	if (workIdx.length === 0) return null
+	const runs = contiguousWorkRuns(nodes, { maxEndSeq })
+	if (runs.length === 0) return null
 
 	const excess = stats.work - plan.work * plan.triggerRatio
-	let acc = 0
-	let endIdx = -1
-	for (const i of workIdx) {
-		acc += nodes[i].tokens
-		if (acc >= excess && after(nodes[i].seq)) {
-			endIdx = i
-			break
+	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
+	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
+	// Pick the earliest monotonic run that can form a valid span satisfying
+	// `before`/`after`, the token excess, and the minimum viable shadow floor.
+	let fallback: Transition | null = null
+	for (const run of runs) {
+		const startIdx = run.startIdx
+		if (!before(nodes[startIdx].seq)) continue
+		let acc = 0
+		for (let k = 0; k < run.indices.length; k += 1) {
+			const i = run.indices[k]
+			acc += nodes[i].tokens
+			if (acc < excess || !after(nodes[i].seq)) continue
+			const fromTok = runPrefixTokens(nodes, run.indices, k)
+			if (fromTok < floor) continue
+			const start = nodes[startIdx].seq
+			const end = nodes[i].seq
+			if (!(start <= end)) continue
+			const transition: Transition = {
+				op: 'demote',
+				start,
+				end,
+				to,
+				fromTok,
+				fromCount: k + 1,
+			}
+			// If the run's first elements already exceed the excess on the first
+			// eligible node, use it immediately; otherwise remember as fallback.
+			if (k === 0 || acc >= excess) return transition
+			if (!fallback) fallback = transition
 		}
 	}
-	if (endIdx < 0) return null
-
-	const startIdx = workIdx[0]
-	if (!before(nodes[startIdx].seq)) return null
-
-	const span = nodes.slice(startIdx, endIdx + 1)
-	if (span.length === 0) return null
-	const fromTok = span.reduce((total, node) => total + node.tokens, 0)
-	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
-	if (fromTok < floor) return null
-
-	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
-	return {
-		op: 'demote',
-		start: nodes[startIdx].seq,
-		end: nodes[endIdx].seq,
-		to,
-		fromTok,
-		fromCount: span.length,
-	}
+	return fallback
 }
 
 /**
@@ -329,39 +382,35 @@ export function planOverBudgetDemote(
 ): Transition | null {
 	const before = balancedBefore ?? (() => true)
 	const after = balancedAfter ?? (() => true)
-	const workIdx: number[] = []
-	for (let i = 0; i < nodes.length; i += 1) if (nodes[i].kind === 'work') workIdx.push(i)
-	if (workIdx.length === 0) return null
-
-	const startIdx = workIdx[0]
-	if (!before(nodes[startIdx].seq)) return null
+	const runs = contiguousWorkRuns(nodes)
+	if (runs.length === 0) return null
 
 	const floor = plan.minViableShadowTokens ?? MIN_VIABLE_SHADOW_TOKENS
-	let acc = 0
-	let endIdx = -1
-	for (const i of workIdx) {
-		acc += nodes[i].tokens
-		if (acc >= floor && after(nodes[i].seq)) {
-			endIdx = i
-			break
+	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
+	for (const run of runs) {
+		const startIdx = run.startIdx
+		if (!before(nodes[startIdx].seq)) continue
+		let acc = 0
+		for (let k = 0; k < run.indices.length; k += 1) {
+			const i = run.indices[k]
+			acc += nodes[i].tokens
+			if (acc < floor || !after(nodes[i].seq)) continue
+			const fromTok = runPrefixTokens(nodes, run.indices, k)
+			if (fromTok <= 0 || fromTok < floor) continue
+			const start = nodes[startIdx].seq
+			const end = nodes[i].seq
+			if (!(start <= end)) continue
+			return {
+				op: 'demote',
+				start,
+				end,
+				to,
+				fromTok,
+				fromCount: k + 1,
+			}
 		}
 	}
-	if (endIdx < 0) return null
-
-	const span = nodes.slice(startIdx, endIdx + 1)
-	if (span.length === 0) return null
-	const fromTok = span.reduce((total, node) => total + node.tokens, 0)
-	if (fromTok <= 0 || fromTok < floor) return null
-
-	const to: Tier = plan.light > 0 ? 'LIGHT' : 'MID'
-	return {
-		op: 'demote',
-		start: nodes[startIdx].seq,
-		end: nodes[endIdx].seq,
-		to,
-		fromTok,
-		fromCount: span.length,
-	}
+	return null
 }
 
 function planMerge(

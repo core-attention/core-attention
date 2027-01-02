@@ -251,7 +251,7 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 		assert.ok(rendered[0].text.includes('NOT updated'))
 		assert.ok(rendered[0].text.includes(result.error))
 
-		// Advance with no active plan returns an op-tagged structured error.
+		// advance with no active plan returns an op-tagged structured error.
 		const noPlan = await definition.execute({ op: 'advance', outcome: 'x' }, { agent: { session: makeSession('empty') } })
 		assert.equal(noPlan.updated, false)
 		assert.equal(noPlan.op, 'advance')
@@ -261,6 +261,64 @@ describe('@core-attention/dsh update_task_plan tool definition', () => {
 		assert.equal(debug[0].ok, false)
 		assert.ok(debug[0].error.length > 0)
 		assert.equal(typeof debug[0].durationMs, 'number')
+	})
+
+	it('op="replace" without goal inherits the active plan goal, and fails cleanly without a plan', async () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const definition = createUpdateTaskPlanDefinition(orchestrator)
+		const session = makeSession('replace-inherit-session')
+		const exec = (callId) => ({ agent: { session }, toolCallId: callId })
+
+		// No active plan: replace without goal fails cleanly.
+		const noPlanArgs = {
+			op: 'replace',
+			chapters: [{ title: 'Ch1', subtasks: [{ title: 'S1', status: 'active' }] }],
+		}
+		session.appendPlanCall('c-replace-empty', noPlanArgs)
+		const noPlan = await definition.execute(noPlanArgs, exec('c-replace-empty'))
+		session.appendPlanResult('c-replace-empty')
+		assert.equal(noPlan.updated, false)
+		assert.equal(noPlan.op, 'replace')
+		assert.match(noPlan.error, /goal must be a non-empty string/)
+
+		// Establish an active plan via init.
+		const initArgs = {
+			op: 'init',
+			goal: 'ship v0.5.2',
+			chapters: [{ title: 'Ch1', subtasks: ['S1', 'S2'] }],
+		}
+		session.appendPlanCall('c-init', initArgs)
+		const initRes = await definition.execute(initArgs, exec('c-init'))
+		session.appendPlanResult('c-init')
+		assert.equal(initRes.updated, true)
+		assert.ok(initRes.focusBlock.includes('Goal: ship v0.5.2'))
+
+		// Replace without goal inherits the current goal.
+		const replaceArgs = {
+			op: 'replace',
+			chapters: [{ title: 'Ch2', subtasks: [{ title: 'S3', status: 'active' }] }],
+		}
+		session.appendPlanCall('c-replace', replaceArgs)
+		const replaced = await definition.execute(replaceArgs, exec('c-replace'))
+		session.appendPlanResult('c-replace')
+		assert.equal(replaced.updated, true)
+		assert.equal(replaced.op, 'replace')
+		assert.equal(replaced.error, undefined)
+		assert.ok(replaced.focusBlock.includes('[TASK PLAN FOCUS]'))
+		assert.ok(replaced.focusBlock.includes('Goal: ship v0.5.2'))
+		assert.ok(replaced.focusBlock.includes('Active: Ch.1 Ch2'))
+
+		// Replace WITH a new goal still updates it.
+		const newGoalArgs = {
+			op: 'replace',
+			goal: 'new goal',
+			chapters: [{ title: 'Ch3', subtasks: [{ title: 'S4', status: 'active' }] }],
+		}
+		session.appendPlanCall('c-replace-goal', newGoalArgs)
+		const newGoal = await definition.execute(newGoalArgs, exec('c-replace-goal'))
+		session.appendPlanResult('c-replace-goal')
+		assert.equal(newGoal.updated, true)
+		assert.ok(newGoal.focusBlock.includes('Goal: new goal'))
 	})
 
 	it('declares only DSH-tools-supported JSON schema constructs (no type:"union")', () => {

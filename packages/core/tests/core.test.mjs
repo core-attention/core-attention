@@ -252,6 +252,62 @@ describe('@core-attention/core', () => {
 		assert.equal(lightEnabled?.to, 'LIGHT')
 	})
 
+	it('skips an out-of-order newer-seq work node and emits a monotonic span that passes guards', () => {
+		const plan = {
+			...defaultPlan(),
+			coreMemory: 0,
+			heavy: 0,
+			mid: 100,
+			light: 0,
+			work: 100,
+			minViableShadowTokens: 50,
+		}
+		// A replaced/spliced newer-seq work node (seq 905) sits in surface order
+		// ahead of the older work run (442..700). The planner must skip 905 rather
+		// than emitting start=905 > end=700.
+		const nodes = [
+			{ seq: 905, tokens: 100, kind: 'work', tier: null, type: 'tool/result' },
+			{ seq: 442, tokens: 800, kind: 'work', tier: null, type: 'user/message' },
+			{ seq: 512, tokens: 400, kind: 'work', tier: null, type: 'assistant/message' },
+			{ seq: 622, tokens: 400, kind: 'work', tier: null, type: 'assistant/message' },
+			{ seq: 700, tokens: 100, kind: 'work', tier: null, type: 'assistant/message' },
+		]
+		const demote = planNextTransition(nodes, plan)
+		assert.ok(demote, 'a demote transition must be planned')
+		assert.equal(demote.op, 'demote')
+		assert.ok(demote.start <= demote.end, `start ${demote.start} must be <= end ${demote.end}`)
+		assert.equal(demote.start, 442, 'skips the out-of-order seq 905 node')
+		assert.equal(demote.end, 700, 'ends at the monotonic older work run')
+		assert.equal(demote.fromTok, 1700, 'fromTok matches the exact nodes in [442, 700]')
+		assert.equal(demote.fromCount, 4, 'fromCount matches the exact nodes in [442, 700]')
+		const verdict = evaluateTransitionGuards({ nodes, transition: demote })
+		assert.equal(verdict.allowed, true, `guards must accept the monotonic span: ${verdict.reason}`)
+
+		// Over-budget fallback likewise never emits a backwards span.
+		const over = planOverBudgetDemote(nodes, plan)
+		assert.ok(over, 'over-budget demote must also be planned')
+		assert.ok(over.start <= over.end, `start ${over.start} must be <= end ${over.end}`)
+		assert.equal(evaluateTransitionGuards({ nodes, transition: over }).allowed, true)
+
+		// Reverse field order too: older work ahead, out-of-order newer-seq in the middle.
+		const mixed = [
+			{ seq: 442, tokens: 800, kind: 'work', tier: null },
+			{ seq: 512, tokens: 400, kind: 'work', tier: null },
+			{ seq: 622, tokens: 400, kind: 'work', tier: null },
+			{ seq: 905, tokens: 100, kind: 'work', tier: null },
+		]
+		const mixedDemote = planNextTransition(mixed, plan)
+		assert.ok(mixedDemote)
+		assert.ok(mixedDemote.start <= mixedDemote.end)
+		assert.equal(mixedDemote.start, 442)
+		assert.equal(mixedDemote.end, 622, 'stops before the descending seq 905 node')
+		assert.equal(evaluateTransitionGuards({ nodes: mixed, transition: mixedDemote }).allowed, true)
+		const mixedOver = planOverBudgetDemote(mixed, plan)
+		assert.ok(mixedOver)
+		assert.ok(mixedOver.start <= mixedOver.end)
+		assert.equal(evaluateTransitionGuards({ nodes: mixed, transition: mixedOver }).allowed, true)
+	})
+
 	it('over-budget demote returns null without viable work, balanced spans, or enough tokens', () => {
 		const plan = {
 			...defaultPlan(),

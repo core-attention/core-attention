@@ -86,11 +86,21 @@ test('resolveOffloadPolicy validates booleans and positive finite numbers per fi
 
 test('isOffloadText detects the marker in strings only', () => {
 	assert.equal(isOffloadText(OFFLOAD_TAG), true)
-	assert.equal(isOffloadText(`prefix\n${OFFLOAD_TAG}\nbody`), true)
+	assert.equal(isOffloadText(`  \n${OFFLOAD_TAG}\nbody`), true)
 	assert.equal(isOffloadText('plain tool output'), false)
 	assert.equal(isOffloadText(''), false)
 	assert.equal(isOffloadText(null), false)
 	assert.equal(isOffloadText(undefined), false)
+})
+
+test('isOffloadText only matches when the offload tag is the trimmed prefix', () => {
+	// Embedded offload tags inside prose or tier summaries must NOT be classified as offloads.
+	assert.equal(isOffloadText(`some prose\n${OFFLOAD_TAG}\nbody`), false)
+	assert.equal(isOffloadText(`== RECENT HISTORY — light summary ==\n${OFFLOAD_TAG}\nold output`), false)
+	assert.equal(isOffloadText(`[RECALLED CONTEXT] prefix ${OFFLOAD_TAG}`), false)
+	// Genuine offloaded previews (with optional leading whitespace) still match.
+	assert.equal(isOffloadText(`${OFFLOAD_TAG}\ntool: bash`), true)
+	assert.equal(isOffloadText(`\t  ${OFFLOAD_TAG}\ntool: bash`), true)
 })
 
 test('shouldOffload covers the full reason matrix in order', () => {

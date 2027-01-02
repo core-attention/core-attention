@@ -251,19 +251,21 @@ export function classifyDshSurface(
 		const hasProtectedReasoning = hasProtectedReasoningBlocks(message)
 		if (message) {
 			const text = messageText(message)
-			if (isOffloadText(text)) {
-				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload', hasProtectedReasoning })
-				continue
-			}
-			if (isRecallBlockText(text)) {
-				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'recall', hasProtectedReasoning })
-				continue
-			}
 			if (
 				message.source !== undefined &&
 				message.source !== null &&
 				isCompactCheckpointSourceLike(message.source)
 			) {
+				// Core Attention's Channel-1 recall blocks are injected as
+				// `compact-checkpoint` messages with a dedicated compactionId. All
+				// other checkpoints are genuine tier summaries and must never be
+				// misclassified as offloads/work merely because their body quotes an
+				// offload tag or recall marker.
+				const compactionId = (message.source as { compactionId?: unknown }).compactionId
+				if (compactionId === 'core-attention-recall' || isRecallBlockText(text)) {
+					nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'recall', hasProtectedReasoning })
+					continue
+				}
 				nodes.push({
 					seq,
 					tokens,
@@ -272,6 +274,14 @@ export function classifyDshSurface(
 					type: event.type,
 					hasProtectedReasoning,
 				})
+				continue
+			}
+			if (isOffloadText(text)) {
+				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'offload', hasProtectedReasoning })
+				continue
+			}
+			if (isRecallBlockText(text)) {
+				nodes.push({ seq, tokens, kind: 'work', tier: null, type: 'recall', hasProtectedReasoning })
 				continue
 			}
 		}

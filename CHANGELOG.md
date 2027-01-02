@@ -2,6 +2,15 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.5.2] - 2027-01-02
+
+### Checkpoint Compactness, Surface Classification & Long-Turn Resilience
+- **Eliminated redundant 32K `<recent-messages>` bloat in DSH checkpoints (`@core-attention/dsh`)**: passes `quoteTokens: 0` by default to `BasicCompactionEngine` (unless explicitly configured by the user via `quoteTokens` or `quoteRatio`), since Core Attention's LOD pyramid already retains the full active working set verbatim outside the compacted span.
+- **Fixed P0 checkpoint misclassification (`@core-attention/core`, `@core-attention/runtime`, `@core-attention/dsh`)**: anchored `isOffloadText()` to prefix-match (`text.trimStart().startsWith(OFFLOAD_TAG)`), checked `isCompactCheckpointSourceLike(message.source)` first in `classifyDshSurface()` so compaction checkpoints quoting an offloaded tool preview are always classified as `tier` (never hijacked into `work`), and anchored `LogIndex` offload/recall checks against raw `event.text`.
+- **Monotonic-seq guard in pyramid demotion (`@core-attention/core`)**: `planDemote` and `planOverBudgetDemote` now walk contiguous strictly-increasing-seq work runs, structurally preventing invalid backwards spans (`start > end`) even if a host surfaces an out-of-order node.
+- **Single-turn cooldown recovery for `turn-rejection-paused` (`@core-attention/runtime`)**: after 2 consecutive non-emergency rejections, pauses for 5 steps (`TURN_REJECTION_COOLDOWN_STEPS`) or ≥16,384 tokens of context growth (`TURN_REJECTION_COOLDOWN_GROWTH_TOKENS`) before resuming evaluation within the same long turn.
+- **Ergonomic `op: "replace"` goal inheritance (`@core-attention/core`, `@core-attention/runtime`, `@core-attention/dsh`)**: `update_task_plan` with `op: "replace"` omitting `goal` now inherits the active plan's existing `goal` when a plan already exists.
+
 ## [0.5.1] - 2027-01-02
 
 ### Hotfix: DSH Tool Schema Activation

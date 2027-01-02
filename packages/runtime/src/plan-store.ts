@@ -135,7 +135,10 @@ export function parsePlanArguments(raw: unknown): TaskPlan | null {
 		if (!isRecord(parsed)) return null
 		const op = parsePlanOpArguments(parsed)
 		if (!op) return null
-		if (op.op === 'replace') return { goal: op.goal, chapters: op.chapters }
+		if (op.op === 'replace') {
+			if (typeof op.goal !== 'string') return null
+			return { goal: op.goal, chapters: op.chapters }
+		}
 		if (op.op === 'init') {
 			const applied = applyTaskPlanOp(null, op)
 			return applied.ok ? applied.plan : null

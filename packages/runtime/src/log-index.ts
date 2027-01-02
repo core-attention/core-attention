@@ -276,6 +276,11 @@ export class LogIndex {
 			if ((event.kind === 'tool/call' || event.kind === 'tool/result') && event.name && NON_INDEXED_TOOLS.has(event.name)) {
 				continue
 			}
+			// Anchor offload/recall checks against the raw event text: the rendered
+			// text prefixes tool results with `tool result <callId>\n`, which would
+			// defeat the prefix-anchored `isOffloadText`/`isRecallBlockText` checks.
+			const rawText = typeof event.text === 'string' ? event.text : ''
+			if (isOffloadText(rawText) || isRecallBlockText(rawText)) continue
 			const text = renderCanonicalEventText(event)
 			if (!text || isOffloadText(text) || isRecallBlockText(text)) continue
 			out.push({ id: String(seq), seq, type: event.kind, name: event.name, text })

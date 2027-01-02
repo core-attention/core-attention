@@ -591,6 +591,68 @@ describe('@core-attention/runtime handlePressure semantic boundaries', () => {
 		assert.equal(typeof bad.error, 'string')
 		assert.ok(bad.error.length > 0)
 	})
+
+	it('updateTaskPlan replace without goal succeeds after init and fails cleanly without an active plan', () => {
+		const orchestrator = new AttentionOrchestrator({ config: {} })
+		const events = [
+			{
+				seq: 0,
+				kind: 'tool/call',
+				name: 'update_task_plan',
+				callId: 'call-init',
+				arguments: JSON.stringify({
+					op: 'init',
+					goal: 'ship v0.5.2',
+					chapters: [{ title: 'Ch1', subtasks: ['S1', 'S2'] }],
+				}),
+			},
+			{ seq: 1, kind: 'tool/result', name: 'update_task_plan', callId: 'call-init', text: 'ok' },
+		]
+		const log = makeLog('replace-goal-inherit', events)
+
+		// First replace: no active plan yet in a fresh evaluateOperation context before init? Use an empty log.
+		const emptyLog = makeLog('replace-no-plan', [])
+		const noPlan = orchestrator.updateTaskPlan(
+			{
+				op: 'replace',
+				chapters: [{ title: 'Ch', subtasks: [{ title: 'S', status: 'active' }] }],
+			},
+			emptyLog,
+		)
+		assert.equal(noPlan.ok, false)
+		assert.equal(noPlan.mutated, false)
+		assert.match(noPlan.error, /goal must be a non-empty string/)
+
+		// With the init recorded in the log, replace omitting goal inherits it.
+		const before = orchestrator.planStore.get(log)
+		assert.equal(before.plan.goal, 'ship v0.5.2')
+		const inherited = orchestrator.updateTaskPlan(
+			{
+				op: 'replace',
+				chapters: [{ title: 'Ch2', subtasks: [{ title: 'S3', status: 'active' }] }],
+			},
+			log,
+		)
+		assert.equal(inherited.ok, true)
+		assert.equal(inherited.op, 'replace')
+		assert.equal(inherited.mutated, true)
+		assert.equal(inherited.plan.goal, 'ship v0.5.2', 'replace inherits the active plan goal')
+		assert.ok(inherited.focusBlock.includes('Goal: ship v0.5.2'))
+		assert.equal(inherited.plan.chapters[0].title, 'Ch2')
+
+		// A replace WITH a new goal updates it.
+		const updated = orchestrator.updateTaskPlan(
+			{
+				op: 'replace',
+				goal: 'new goal',
+				chapters: [{ title: 'Ch3', subtasks: [{ title: 'S4', status: 'active' }] }],
+			},
+			log,
+		)
+		assert.equal(updated.ok, true)
+		assert.equal(updated.plan.goal, 'new goal')
+		assert.ok(updated.focusBlock.includes('Goal: new goal'))
+	})
 })
 
 describe('@core-attention/runtime incremental PlanStore replay', () => {

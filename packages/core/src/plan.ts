@@ -48,7 +48,7 @@ export type TaskPlanOp =
 	| { op: 'add_chapter'; title: string; subtasks: PlanSubtaskInput[]; activate?: boolean }
 	| { op: 'revise'; chapter: number; title?: string; subtasks?: PlanSubtaskInput[] }
 	| { op: 'history' }
-	| { op: 'replace'; goal: string; chapters: PlanChapter[] }
+	| { op: 'replace'; goal?: string; chapters: PlanChapter[] }
 
 export type TaskPlanOpParseResult =
 	| { ok: true; op: TaskPlanOp }
@@ -382,18 +382,84 @@ export function validateTaskPlan(input: unknown): PlanValidationResult {
 // --------------------------------------------------------------------- Incremental ops
 
 /**
+ * Validate the `chapters` array of a full-plan replacement. `goal` is validated
+ * separately because `op: "replace"` may omit it and inherit the active plan's
+ * goal.
+ */
+function parseReplaceChapters(
+	chapters: unknown,
+): { ok: true; chapters: PlanChapter[] } | { ok: false; reason: string } {
+	if (!Array.isArray(chapters)) return { ok: false, reason: 'chapters must be an array' }
+	if (chapters.length < PLAN_LIMITS.chaptersMin || chapters.length > PLAN_LIMITS.chaptersMax) {
+		return { ok: false, reason: `chapters must contain ${PLAN_LIMITS.chaptersMin}-${PLAN_LIMITS.chaptersMax} chapters` }
+	}
+
+	const parsedChapters: PlanChapter[] = []
+	let activeCount = 0
+	for (let ci = 0; ci < chapters.length; ci += 1) {
+		const rawChapter = chapters[ci]
+		const chapterLabel = `chapter ${ci + 1}`
+		if (!isRecord(rawChapter)) return { ok: false, reason: `${chapterLabel} must be an object` }
+		const title = parseTitle(rawChapter.title, chapterLabel)
+		if (!title.ok) return title
+		const subtasks = rawChapter.subtasks
+		if (!Array.isArray(subtasks)) return { ok: false, reason: `${chapterLabel} subtasks must be an array` }
+		if (subtasks.length < PLAN_LIMITS.subtasksMin || subtasks.length > PLAN_LIMITS.subtasksMax) {
+			return {
+				ok: false,
+				reason: `${chapterLabel} must contain ${PLAN_LIMITS.subtasksMin}-${PLAN_LIMITS.subtasksMax} subtasks`,
+			}
+		}
+		const parsedSubtasks: PlanSubtask[] = []
+		for (let si = 0; si < subtasks.length; si += 1) {
+			const subtaskLabel = `chapter ${ci + 1} subtask ${si + 1}`
+			const parsed = parseSubtask(subtasks[si], subtaskLabel)
+			if (!parsed.ok) return parsed
+			if (parsed.subtask.status === 'active') activeCount += 1
+			parsedSubtasks.push(parsed.subtask)
+		}
+		parsedChapters.push({ title: title.title, subtasks: parsedSubtasks })
+	}
+
+	if (activeCount > 1) return { ok: false, reason: 'at most one subtask may be active' }
+	return { ok: true, chapters: parsedChapters }
+}
+
+/**
  * Parse an untrusted `update_task_plan` argument object into a canonical
  * {@link TaskPlanOp}. Legacy full-plan calls (`{ goal, chapters }` with no `op`,
- * or `op: 'replace'`) remain fully supported.
+ * or `op: 'replace'`) remain fully supported. For `op: 'replace'`, `goal` may be
+ * omitted: `applyTaskPlanOp` will inherit the active plan's goal.
  */
 export function parseTaskPlanOp(input: unknown): TaskPlanOpParseResult {
 	if (!isRecord(input)) return { ok: false, reason: 'task plan op must be an object' }
 
 	const op = input.op
 	if (op === undefined || op === 'replace') {
-		const res = validateTaskPlan(input)
-		if (!res.ok) return res
-		return { ok: true, op: { op: 'replace', goal: res.plan.goal, chapters: res.plan.chapters } }
+		const hasGoal = input.goal !== undefined
+		let goal: string | undefined
+		if (hasGoal) {
+			const parsedGoal = parseGoal(input.goal)
+			if (!parsedGoal.ok) return parsedGoal
+			goal = parsedGoal.goal
+		}
+		const parsedChapters = parseReplaceChapters(input.chapters)
+		if (!parsedChapters.ok) return parsedChapters
+		const plan: TaskPlan = { goal: goal ?? '', chapters: parsedChapters.chapters }
+		const tokens = estimateTokens(JSON.stringify(plan))
+		if (tokens > PLAN_LIMITS.maxTokens) {
+			return { ok: false, reason: `plan exceeds the ~${PLAN_LIMITS.maxTokens} token estimate (got ${tokens})` }
+		}
+		// Legacy calls without `op` and with no goal must still supply a goal,
+		// matching `validateTaskPlan`. Explicit `op: 'replace'` is allowed to omit
+		// goal and inherit the active plan's goal at apply time.
+		if (op === undefined && goal === undefined) {
+			return { ok: false, reason: 'goal must be a non-empty string' }
+		}
+		return {
+			ok: true,
+			op: { op: 'replace', ...(goal !== undefined ? { goal } : {}), chapters: parsedChapters.chapters },
+		}
 	}
 	if (typeof op !== 'string') return { ok: false, reason: 'op must be a string' }
 
@@ -509,12 +575,26 @@ export function parseTaskPlanOp(input: unknown): TaskPlanOpParseResult {
  */
 export function applyTaskPlanOp(current: TaskPlan | null, op: TaskPlanOp): ApplyTaskPlanOpResult {
 	switch (op.op) {
-		case 'replace':
-			return {
-				ok: true,
-				plan: { goal: op.goal, chapters: op.chapters.map(cloneChapter) },
-				mutated: true,
+		case 'replace': {
+			// `op: "replace"` inherits the active plan's goal when omitted; a brand-new
+			// plan still requires a non-empty goal.
+			let effectiveGoal: string
+			if (op.goal !== undefined) {
+				const parsedGoal = parseGoal(op.goal)
+				if (!parsedGoal.ok) return parsedGoal
+				effectiveGoal = parsedGoal.goal
+			} else if (current) {
+				const parsedGoal = parseGoal(current.goal)
+				if (!parsedGoal.ok) return parsedGoal
+				effectiveGoal = parsedGoal.goal
+			} else {
+				return { ok: false, reason: 'goal must be a non-empty string' }
 			}
+			const next: TaskPlan = { goal: effectiveGoal, chapters: op.chapters.map(cloneChapter) }
+			const validated = validateTaskPlan(next)
+			if (!validated.ok) return validated
+			return { ok: true, plan: validated.plan, mutated: true }
+		}
 
 		case 'init': {
 			const chapters: PlanChapter[] = op.chapters.map((chapter) => ({

@@ -121,3 +121,67 @@ test('classifyDshSurface marks injected recall blocks as work/recall and keeps r
 		{ seq: 2, tokens: 33, kind: 'tier', tier: 'MID', type: 'user/message', hasProtectedReasoning: false },
 	])
 })
+
+test('classifyDshSurface keeps tier checkpoints tiered even when body quotes an offload tag, and classifies real offloads', () => {
+	const events = [
+		{
+			type: 'user/message',
+			data: {
+				message: {
+					content: [
+						{
+							type: 'text',
+							text:
+								'== RECENT HISTORY — light summary ==\n' +
+								'summary body quoting an old offload:\n' +
+								'== TOOL OUTPUT OFFLOADED ==\ntool: bash, original ~4000 tokens, seq 12',
+						},
+					],
+					source: { kind: 'compact-checkpoint', compactionId: 'abc-123' },
+				},
+			},
+		},
+		{
+			type: 'tool/result',
+			data: {
+				message: {
+					content: [{ type: 'text', text: '== TOOL OUTPUT OFFLOADED ==\ntool: bash, original ~4000 tokens, seq 12' }],
+					source: { callId: 'c-1' },
+				},
+			},
+		},
+	]
+	const session = makeFakeSession(events)
+	const nodes = classifyDshSurface(session, () => ({
+		nodes: [
+			{ seq: 0, tokens: 300 },
+			{ seq: 1, tokens: 120 },
+		],
+	}))
+
+	assert.equal(nodes[0].kind, 'tier', 'checkpoint body quoting offload tag is never misclassified as work/offload')
+	assert.equal(nodes[0].tier, 'LIGHT')
+	assert.equal(nodes[0].type, 'user/message')
+	assert.equal(nodes[1].kind, 'work')
+	assert.equal(nodes[1].type, 'offload')
+	assert.equal(nodes[1].tier, null)
+})
+
+test('classifyDshSurface classifies recall-identified compact-checkpoint as work/recall', () => {
+	const events = [
+		{
+			type: 'user/message',
+			data: {
+				message: {
+					content: [{ type: 'text', text: RECALL_TEXT }],
+					source: { kind: 'compact-checkpoint', compactionId: 'core-attention-recall' },
+				},
+			},
+		},
+	]
+	const session = makeFakeSession(events)
+	const nodes = classifyDshSurface(session, () => ({ nodes: [{ seq: 0, tokens: 22 }] }))
+	assert.deepEqual(nodes, [
+		{ seq: 0, tokens: 22, kind: 'work', tier: null, type: 'recall', hasProtectedReasoning: false },
+	])
+})

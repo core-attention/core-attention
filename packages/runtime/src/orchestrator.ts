@@ -76,6 +76,13 @@ import { protocolText } from './prompt-protocol.js'
 /** Maximum number of tool results offloaded in a single pressure scan. */
 export const MAX_OFFLOADS_PER_SCAN = 8
 
+/** Consecutive non-emergency guard/commit rejections before pausing compaction for the turn. */
+export const TURN_REJECTION_LIMIT = 2
+/** Steps within the same turn after which a paused turn auto-resumes compaction. */
+export const TURN_REJECTION_COOLDOWN_STEPS = 5
+/** Accounted-token growth after which a paused turn auto-resumes compaction (even within the step window). */
+export const TURN_REJECTION_COOLDOWN_GROWTH_TOKENS = 16_384
+
 export const OFFLOAD_EXEMPT_TOOLS = new Set<string>([
 	'read_history',
 	'search_history',
@@ -218,6 +225,15 @@ const DECISION_VERBOSE_KEYS = [
 	'candidates',
 ] as const
 
+interface TurnRejectionState {
+	/** Number of consecutive non-emergency guard/commit rejections in this turn. */
+	count: number
+	/** Step at which the pause tripped, or null while not paused. */
+	pausedAtStep: number | null
+	/** Accounted tokens at the moment the pause tripped, or null while not paused. */
+	pausedAtTokens: number | null
+}
+
 export class AttentionOrchestrator {
 	settings: ResolvedSettings
 	guards: GuardPolicy
@@ -235,7 +251,7 @@ export class AttentionOrchestrator {
 	private readonly _usageState = new Map<string, { scannedTo: number; records: NormalizedUsage[] }>()
 	private readonly _frozenSessions = new Set<string>()
 	private readonly _presetOverrides = new Map<string, PresetName>()
-	private readonly _turnRejections = new Map<string, number>()
+	private readonly _turnRejections = new Map<string, TurnRejectionState>()
 
 	constructor(options: OrchestratorOptions = {}) {
 		this.settings = options.settings ?? resolveSettings(options.config ?? {}, options.env ?? process.env)
@@ -919,20 +935,42 @@ export class AttentionOrchestrator {
 			return null
 		}
 
-		if (!emergency && (this._turnRejections.get(sessionId) ?? 0) >= 2) {
-			win.stats.declined = (win.stats.declined ?? 0) + 1
-			win.stats['declined_turn-rejection-paused'] = (win.stats['declined_turn-rejection-paused'] ?? 0) + 1
-			this._recordDecision({
-				action: 'decline',
-				reason: 'turn-rejection-paused',
-				sessionId,
-				step: win.step,
-				accountedTokens: accounted,
-				cap,
-				...auditWindow,
-				observeOnly,
-			})
-			return null
+		if (!emergency) {
+			const rejection = this._turnRejections.get(sessionId)
+			if (rejection !== undefined && rejection.count >= TURN_REJECTION_LIMIT) {
+				// Single-turn cooldown recovery: in long agent loops a transient burst of
+				// guard/commit rejections would otherwise freeze compaction for hundreds of
+				// steps until onTurnIdle(). Resume once enough steps or token growth passed.
+				const pausedAtStep = rejection.pausedAtStep ?? 0
+				const pausedAtTokens = rejection.pausedAtTokens ?? accounted
+				const stepsElapsed = win.step - pausedAtStep
+				const tokensGrown = accounted - pausedAtTokens
+				if (
+					stepsElapsed >= TURN_REJECTION_COOLDOWN_STEPS ||
+					tokensGrown >= TURN_REJECTION_COOLDOWN_GROWTH_TOKENS
+				) {
+					this._turnRejections.delete(sessionId)
+					this._debug(
+						'decision',
+						{ phase: 'turn-rejection-resumed', stepsElapsed, tokensGrown },
+						{ level: 'verbose', sessionId },
+					)
+				} else {
+					win.stats.declined = (win.stats.declined ?? 0) + 1
+					win.stats['declined_turn-rejection-paused'] = (win.stats['declined_turn-rejection-paused'] ?? 0) + 1
+					this._recordDecision({
+						action: 'decline',
+						reason: 'turn-rejection-paused',
+						sessionId,
+						step: win.step,
+						accountedTokens: accounted,
+						cap,
+						...auditWindow,
+						observeOnly,
+					})
+					return null
+				}
+			}
 		}
 
 		const before = (seq: number) => host.isBalancedBefore(seq)
@@ -1125,7 +1163,7 @@ export class AttentionOrchestrator {
 			if (!guard.allowed) {
 				win.stats.declined = (win.stats.declined ?? 0) + 1
 				win.stats[`declined_${guard.reason}`] = (win.stats[`declined_${guard.reason}`] ?? 0) + 1
-				if (!emergency) this._noteTurnRejection(sessionId)
+				if (!emergency) this._noteTurnRejection(sessionId, win.step, accounted)
 				this._recordDecision({
 					action: 'decline',
 					reason: guard.reason,
@@ -1183,7 +1221,7 @@ export class AttentionOrchestrator {
 				win.noteFailedAttempt(accounted)
 				win.stats.declined += 1
 				win.stats['declined_failed-attempt'] = (win.stats['declined_failed-attempt'] ?? 0) + 1
-				if (!emergency) this._noteTurnRejection(sessionId)
+				if (!emergency) this._noteTurnRejection(sessionId, win.step, accounted)
 				this._recordDecision({
 					action: 'failed',
 					reason: 'compact-error',
@@ -1220,7 +1258,7 @@ export class AttentionOrchestrator {
 			}
 
 			win.recordTransition({ beforeTokens, afterTokens: accounted })
-			this._turnRejections.set(sessionId, 0)
+			this._turnRejections.delete(sessionId)
 			this.ledger.transition({ ...transition, sessionId }, result)
 			this._debug(
 				'transition',
@@ -1268,8 +1306,18 @@ export class AttentionOrchestrator {
 		return last
 	}
 
-	private _noteTurnRejection(sessionId: string): void {
-		this._turnRejections.set(sessionId, (this._turnRejections.get(sessionId) ?? 0) + 1)
+	private _noteTurnRejection(sessionId: string, step = 0, accountedTokens = 0): void {
+		const previous = this._turnRejections.get(sessionId)
+		const count = (previous?.count ?? 0) + 1
+		if (count >= TURN_REJECTION_LIMIT) {
+			this._turnRejections.set(sessionId, {
+				count,
+				pausedAtStep: previous?.pausedAtStep ?? step,
+				pausedAtTokens: previous?.pausedAtTokens ?? accountedTokens,
+			})
+			return
+		}
+		this._turnRejections.set(sessionId, { count, pausedAtStep: null, pausedAtTokens: null })
 	}
 
 	private async _injectRecallBlock(host: HarnessHostPort): Promise<void> {

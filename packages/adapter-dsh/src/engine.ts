@@ -41,6 +41,8 @@ const BASIC_KEYS = [
 	'maxOverflowRetries',
 	'modelPolicies',
 	'auto',
+	'quoteTokens',
+	'quoteRatio',
 ] as const
 
 const MAX_TRACKED_SESSIONS = 256
@@ -131,6 +133,14 @@ export default class CoreAttentionDshEngine extends BasicCompactionEngine {
 			: Math.min(settings.budget.headroomTokens, IMPLICIT_HEADROOM_CAP)
 		if (settings.budget.explicit.thresholdRatio) basic.thresholdRatio = settings.budget.thresholdRatio
 		basic.auto = settings.plan.auto
+		// DSH's BasicCompactionEngine defaults to ~32K tokens of <recent-messages>
+		// quotes stapled onto every checkpoint. Core Attention's LOD pyramid already
+		// keeps the active work tail verbatim outside the compacted span, so that
+		// default bloats checkpoints and embeds offload markers inside tier summaries.
+		// Disable quoting unless the user explicitly configured quoteTokens/quoteRatio.
+		if (resolvedConfig.quoteTokens === undefined && resolvedConfig.quoteRatio === undefined) {
+			basic.quoteTokens = 0
+		}
 
 		super(ctx, basic)
 

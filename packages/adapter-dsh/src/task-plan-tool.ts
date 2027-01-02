@@ -125,7 +125,8 @@ export function createUpdateTaskPlanDefinition(
 			},
 			goal: {
 				type: 'string',
-				description: 'The main task goal (non-empty, <= 200 chars). Required for op="init" and op="replace".',
+				description:
+					'The main task goal (non-empty, <= 200 chars). Required for op="init"; optional for op="replace" when updating an existing plan (inherits the current goal).',
 			},
 			chapters: {
 				type: 'array',

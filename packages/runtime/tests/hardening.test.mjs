@@ -362,7 +362,7 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 			decisionsAfterTwo.filter((r) => r.action === 'decline' && r.reason === 'retains-tail').length,
 			2,
 		)
-		assert.equal(orch._turnRejections.get('reject-pause'), 2)
+		assert.equal(orch._turnRejections.get('reject-pause')?.count, 2)
 
 		// Third non-emergency attempt is paused cleanly (no throw, no new guard probe).
 		await orch.handlePressure(host)
@@ -378,7 +378,7 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 			'paused attempt does not run another guard rejection',
 		)
 
-		// Turn idle resets the count: the next attempt is evaluated again (guard rejected).
+		// Turn idle resets the pause: the next attempt is evaluated again (guard rejected).
 		orch.onTurnIdle('reject-pause')
 		assert.equal(orch._turnRejections.get('reject-pause'), undefined)
 		await orch.handlePressure(host)
@@ -398,7 +398,7 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 		})
 
 		for (let i = 0; i < 4; i += 1) await orch.handlePressure(host)
-		assert.equal(orch._turnRejections.get('reject-commit'), 2)
+		assert.equal(orch._turnRejections.get('reject-commit')?.count, 2)
 		const failed = orch.ledger.records.filter((r) => r.kind === 'decision' && r.reason === 'compact-error')
 		assert.equal(failed.length, 2, 'fruitless alternates with attempts until two rejections land')
 
@@ -424,13 +424,13 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 			},
 		})
 		await orch.handlePressure(host)
-		assert.equal(orch._turnRejections.get('reject-reset'), 1)
+		assert.equal(orch._turnRejections.get('reject-reset')?.count, 1)
 		// The second call consumes the fruitless flag; the third succeeds and resets.
 		await orch.handlePressure(host)
 		await orch.handlePressure(host)
 		const afterSuccess = orch.ledger.records.filter((r) => r.kind === 'decision').at(-1)
 		assert.equal(afterSuccess.action, 'commit')
-		assert.equal(orch._turnRejections.get('reject-reset'), 0)
+		assert.equal(orch._turnRejections.get('reject-reset'), undefined, 'a successful commit clears rejection state')
 	})
 
 	it('emergency stop-line bypasses the turn-rejection pause', async () => {
@@ -466,9 +466,9 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 				if (failCommits) throw new Error('commit boom')
 			},
 		})
-		// Simulate an already tripped non-emergency rejection counter for this turn.
-		orch._turnRejections.set('reject-emergency', 2)
-		assert.ok((orch._turnRejections.get('reject-emergency') ?? 0) >= 2)
+		// Simulate an already tripped non-emergency rejection for this turn.
+		orch._turnRejections.set('reject-emergency', { count: 2, pausedAtStep: 2, pausedAtTokens: 280 })
+		assert.ok((orch._turnRejections.get('reject-emergency')?.count ?? 0) >= 2)
 
 		failCommits = false
 		const commitsBefore = host.commits.length
@@ -479,11 +479,109 @@ describe('@core-attention/runtime per-turn rejection pause', () => {
 		assert.notEqual(last.reason, 'turn-rejection-paused')
 	})
 
-	it('forgetSession clears the rejection counter', async () => {
+	it('forgetSession clears the rejection state', async () => {
 		const orch = new AttentionOrchestrator({ settings: baseSettings })
-		orch._turnRejections.set('forget-me', 5)
+		orch._turnRejections.set('forget-me', { count: 5, pausedAtStep: 1, pausedAtTokens: 100 })
 		orch.forgetSession('forget-me')
 		assert.equal(orch._turnRejections.has('forget-me'), false)
+	})
+
+	it('a paused turn auto-resumes within the same turn after the step cooldown', async () => {
+		const guardSettings = resolveSettings(
+			{
+				window: { coreMemory: 0, heavy: 0, mid: 100, light: 0, work: 100 },
+				triggerRatio: 0.85,
+				growthFloorTokens: 0,
+				minStepsBetweenTransitions: 0,
+				maxTransitionsPerCall: 1,
+				maxTransitionsPerTurn: 10,
+				minShrinkRatio: 0,
+				minViableShadowTokens: 30,
+				mergeFloorTokens: 100000,
+				localFold: false,
+				guards: { retainTailTokens: 5 },
+				recall: { enabled: false },
+				offload: { enabled: false },
+			},
+			{},
+		)
+		const orch = new AttentionOrchestrator({ settings: guardSettings })
+		const host = makeHost({
+			sessionId: 'reject-cooldown-steps',
+			events: [],
+			surface: [
+				{ seq: 0, tokens: 40, kind: 'work', tier: null, type: 'user/message' },
+				{ seq: 1, tokens: 40, kind: 'work', tier: null, type: 'assistant/message' },
+				{ seq: 2, tokens: 300, kind: 'work', tier: null, type: 'assistant/message' },
+			],
+		})
+
+		// Two rejections trip the pause at step 2.
+		await orch.handlePressure(host)
+		await orch.handlePressure(host)
+		assert.equal(orch._turnRejections.get('reject-cooldown-steps')?.count, 2)
+		assert.equal(orch._turnRejections.get('reject-cooldown-steps')?.pausedAtStep, 2)
+
+		// Steps 3..6 (< 5 steps elapsed) stay paused cleanly.
+		for (let i = 0; i < 4; i += 1) {
+			await orch.handlePressure(host)
+			const last = orch.ledger.records.filter((r) => r.kind === 'decision').at(-1)
+			assert.equal(last.reason, 'turn-rejection-paused')
+		}
+		assert.equal(orch._turnRejections.get('reject-cooldown-steps')?.count, 2)
+
+		// Step 7: 5 steps elapsed -> cooldown elapses, compaction planning resumes mid-turn.
+		await orch.handlePressure(host)
+		const resumed = orch.ledger.records.filter((r) => r.kind === 'decision').at(-1)
+		assert.notEqual(resumed.reason, 'turn-rejection-paused', 'cooldown lets the turn resume without onTurnIdle')
+		assert.equal(resumed.reason, 'retains-tail', 'resumed attempt runs the guard again')
+		// Running the guard once incremented count from 0 to 1; still below the pause limit.
+		assert.equal(orch._turnRejections.get('reject-cooldown-steps')?.count, 1)
+	})
+
+	it('a paused turn auto-resumes within the same turn after token growth cooldown', async () => {
+		const guardSettings = resolveSettings(
+			{
+				window: { coreMemory: 0, heavy: 0, mid: 100, light: 0, work: 100 },
+				triggerRatio: 0.85,
+				growthFloorTokens: 0,
+				minStepsBetweenTransitions: 0,
+				maxTransitionsPerCall: 1,
+				maxTransitionsPerTurn: 10,
+				minShrinkRatio: 0,
+				minViableShadowTokens: 30,
+				mergeFloorTokens: 100000,
+				localFold: false,
+				guards: { retainTailTokens: 5 },
+				recall: { enabled: false },
+				offload: { enabled: false },
+			},
+			{},
+		)
+		const orch = new AttentionOrchestrator({ settings: guardSettings })
+		const surface = [
+			{ seq: 0, tokens: 40, kind: 'work', tier: null, type: 'user/message' },
+			{ seq: 1, tokens: 40, kind: 'work', tier: null, type: 'assistant/message' },
+			{ seq: 2, tokens: 300, kind: 'work', tier: null, type: 'assistant/message' },
+		]
+		const host = makeHost({
+			sessionId: 'reject-cooldown-tokens',
+			events: [],
+			surface,
+		})
+		await orch.handlePressure(host)
+		await orch.handlePressure(host)
+		assert.equal(orch._turnRejections.get('reject-cooldown-tokens')?.count, 2)
+
+		// One paused step at the same size.
+		await orch.handlePressure(host)
+		assert.equal(orch.ledger.records.filter((r) => r.kind === 'decision').at(-1).reason, 'turn-rejection-paused')
+
+		// Grow accounted tokens by >= 16_384 on the next step (only 1 step elapsed).
+		surface[2].tokens += 16_384
+		await orch.handlePressure(host)
+		const resumed = orch.ledger.records.filter((r) => r.kind === 'decision').at(-1)
+		assert.notEqual(resumed.reason, 'turn-rejection-paused', 'token growth cooldown resumes mid-turn')
 	})
 })
 

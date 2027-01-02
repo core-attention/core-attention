@@ -507,6 +507,64 @@ describe('@core-attention/core task plan incremental ops', () => {
 		assert.equal(res.mutated, true)
 		assert.equal(res.plan.goal, 'replace me')
 	})
+
+	it('parseTaskPlanOp accepts op="replace" without goal but still rejects a no-goal legacy call', () => {
+		const op = parseOp({
+			op: 'replace',
+			chapters: [{ title: 'Ch 1', subtasks: [{ title: 'A', status: 'active' }] }],
+		})
+		assert.equal(op.op, 'replace')
+		assert.equal('goal' in op, false)
+		assert.equal(op.chapters.length, 1)
+
+		// Invalid explicit goal is still rejected.
+		const badGoal = parseTaskPlanOp({
+			op: 'replace',
+			goal: '',
+			chapters: [{ title: 'Ch 1', subtasks: [{ title: 'A', status: 'active' }] }],
+		})
+		assert.equal(badGoal.ok, false)
+
+		// Legacy omitted-op call without goal still fails like validateTaskPlan.
+		const legacyNoGoal = parseTaskPlanOp({
+			chapters: [{ title: 'Ch 1', subtasks: [{ title: 'A', status: 'active' }] }],
+		})
+		assert.equal(legacyNoGoal.ok, false)
+		assert.match(legacyNoGoal.reason, /goal must be a non-empty string/)
+	})
+
+	it('applyTaskPlanOp replace without goal inherits the active plan goal', () => {
+		const current = applyTaskPlanOp(null, parseOp({
+			op: 'init',
+			goal: 'ship v0.5.2',
+			chapters: [{ title: 'Ch 1', subtasks: ['A'] }],
+		})).plan
+		const res = applyTaskPlanOp(current, parseOp({
+			op: 'replace',
+			chapters: [{ title: 'Ch 1 (new)', subtasks: [{ title: 'B', status: 'active' }] }],
+		}))
+		assert.equal(res.ok, true)
+		assert.equal(res.mutated, true)
+		assert.equal(res.plan.goal, 'ship v0.5.2', 'goal is inherited from the active plan')
+		assert.equal(res.plan.chapters[0].title, 'Ch 1 (new)')
+
+		// Supplying a new goal still updates it.
+		const updated = applyTaskPlanOp(current, parseOp({
+			op: 'replace',
+			goal: 'new goal',
+			chapters: [{ title: 'Ch 2', subtasks: [{ title: 'C', status: 'active' }] }],
+		}))
+		assert.equal(updated.ok, true)
+		assert.equal(updated.plan.goal, 'new goal')
+
+		// No active plan and no goal -> clean validation failure.
+		const noPlan = applyTaskPlanOp(null, parseOp({
+			op: 'replace',
+			chapters: [{ title: 'Ch 1', subtasks: [{ title: 'A', status: 'active' }] }],
+		}))
+		assert.equal(noPlan.ok, false)
+		assert.match(noPlan.reason, /goal must be a non-empty string/)
+	})
 })
 
 describe('@core-attention/core task plan LOD focus rendering', () => {
