@@ -76,6 +76,9 @@ import { protocolText } from './prompt-protocol.js'
  * offloading `read_history` or `search_history` output before the model reads it
  * creates an infinite recovery loop.
  */
+/** Maximum number of tool results offloaded in a single pressure scan. */
+export const MAX_OFFLOADS_PER_SCAN = 8
+
 export const OFFLOAD_EXEMPT_TOOLS = new Set<string>([
 	'read_history',
 	'search_history',
@@ -817,20 +820,12 @@ export class AttentionOrchestrator {
 		const observeOnly = effective.observeOnly
 
 		this.syncUsage(host.log)
-
-		if (!observeOnly) {
-			if (effective.recall.enabled) await this._injectRecallBlock(host)
-			if (typeof host.pruneToolResults === 'function') {
-				try {
-					host.pruneToolResults()
-				} catch (error) {
-					host.warn?.('tool-result pruning failed', error)
-				}
-			}
-		}
-
 		win.noteStep()
 
+		if (!observeOnly && effective.recall.enabled) await this._injectRecallBlock(host)
+
+		// Core Attention offload runs BEFORE the host's backup pruner so oversized
+		// tool results get compact previews instead of host-pruned blobs.
 		if (this.offload.enabled) {
 			try {
 				await this._scanOffloads(host, signal, { observe: observeOnly, plan: effectivePlan })
@@ -847,6 +842,14 @@ export class AttentionOrchestrator {
 					observeOnly,
 				})
 				return null
+			}
+		}
+
+		if (!observeOnly && typeof host.pruneToolResults === 'function') {
+			try {
+				host.pruneToolResults()
+			} catch (error) {
+				host.warn?.('tool-result pruning failed', error)
 			}
 		}
 
@@ -1379,12 +1382,13 @@ export class AttentionOrchestrator {
 		let offloads = 0
 
 		for (const node of candidates) {
-			if (offloads >= 4) break
+			if (offloads >= MAX_OFFLOADS_PER_SCAN) break
 			if (signal?.aborted) break
 			const seq = node.seq
 			const event = host.log.eventAt(seq)
 			if (!event || !event.text) continue
 			if (event.name && OFFLOAD_EXEMPT_TOOLS.has(event.name)) continue
+			if (isOffloadText(event.text)) continue
 			const decision = shouldOffload({
 				tokens: node.tokens,
 				text: event.text,

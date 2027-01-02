@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import {
 	BM25Index,
+	DEFAULT_OFFLOAD_POLICY,
 	ENV,
 	OFFLOAD_TAG,
 	SessionWindow,
@@ -152,6 +153,16 @@ describe('@core-attention/core', () => {
 		assert.ok(preview)
 		assert.ok(isOffloadText(preview.text))
 		assert.ok(preview.text.includes(OFFLOAD_TAG))
+
+		// Default policy: 18KB (~4500 tokens) offloads, a small 1500-token result does not.
+		assert.equal(DEFAULT_OFFLOAD_POLICY.thresholdTokens, 4096)
+		const eighteenKb = 'z'.repeat(18000)
+		const defaultPolicy = { ...DEFAULT_OFFLOAD_POLICY, enabled: true }
+		assert.equal(
+			shouldOffload({ tokens: estimateTokens(eighteenKb), text: eighteenKb, policy: defaultPolicy }).offload,
+			true,
+		)
+		assert.equal(shouldOffload({ tokens: 1500, text: 's'.repeat(6000), policy: defaultPolicy }).offload, false)
 
 		const logs = Array.from({ length: 20 }, (_, i) => `{"ts":"2026-01-01T00:00:${String(i).padStart(2, '0')}Z","level":"info","msg":"heartbeat ok","ms":${10 + i}}`).join('\n')
 		const folded = extractiveFold(logs, 200)

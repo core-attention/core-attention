@@ -63,7 +63,7 @@ test('defaults resolve to the ultra profile with progressive 3-tier LOD and pres
 		stopLineTokens: 0,
 		protectReasoningPrefix: true,
 	})
-	assert.deepEqual(settings.plan.offload, { enabled: false, thresholdTokens: 12000 })
+	assert.deepEqual(settings.plan.offload, { enabled: false, thresholdTokens: 4096 })
 	assert.deepEqual(settings.guards, {
 		minPrefixTokens: 0,
 		retainTailTokens: 16384,
@@ -72,8 +72,8 @@ test('defaults resolve to the ultra profile with progressive 3-tier LOD and pres
 	})
 	assert.deepEqual(settings.offload, {
 		enabled: false,
-		thresholdTokens: 12000,
-		errorThresholdTokens: 8000,
+		thresholdTokens: 4096,
+		errorThresholdTokens: 3072,
 		hardCharLimit: 200000,
 	})
 	assert.deepEqual(settings.recall, {
@@ -768,8 +768,8 @@ test('offload resolves from config and env with offload.js defaults', () => {
 	)
 	assert.deepEqual(invalid.offload, {
 		enabled: false,
-		thresholdTokens: 12000,
-		errorThresholdTokens: 8000,
+		thresholdTokens: 4096,
+		errorThresholdTokens: 3072,
 		hardCharLimit: 200000,
 	})
 	assert.ok(invalid.warnings.some((warning) => warning.includes('CORE_ATTENTION_OFFLOAD_THRESHOLD')))

@@ -21,11 +21,11 @@ export interface OffloadPolicy {
 
 export const DEFAULT_OFFLOAD_POLICY: Readonly<OffloadPolicy> = Object.freeze({
 	enabled: false,
-	thresholdTokens: 12000,
-	errorThresholdTokens: 8000,
+	thresholdTokens: 4096,
+	errorThresholdTokens: 3072,
 	hardCharLimit: 200000,
-	previewHeadChars: 1200,
-	previewTailChars: 600,
+	previewHeadChars: 600,
+	previewTailChars: 400,
 })
 
 const OFFLOAD_KEYS = [

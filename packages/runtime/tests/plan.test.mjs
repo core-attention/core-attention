@@ -242,6 +242,9 @@ describe('@core-attention/runtime protocol plan block', () => {
 	it('adds plan instructions unconditionally and a bounded [TASK PLAN] block when a plan exists', () => {
 		const noPlan = protocolText('core')
 		assert.ok(noPlan.includes('update_task_plan'))
+		assert.ok(noPlan.includes('chapter milestones'))
+		assert.ok(noPlan.includes('update_core_memory'))
+		assert.ok(noPlan.includes('sparingly'))
 		assert.equal(noPlan.includes('[TASK PLAN]'), false)
 
 		const plan = {

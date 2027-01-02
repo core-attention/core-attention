@@ -2,6 +2,13 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.4.1] - 2027-01-02
+
+### Offload-Before-Prune, Tighter Ingress Offload Defaults & Low-Ceremony Context Protocol
+- **Offload-before-prune ordering**: `AttentionOrchestrator.handlePressure` now runs ingress offload (`_scanOffloads`) BEFORE the host's backup `pruneToolResults()`, so oversized tool results (e.g. 18KB–44KB shards) get compact Core Attention previews instead of host-pruned ~2.2K-token blobs. Added an `isOffloadText` idempotency guard and raised the per-step cap to 8 offloads so parallel tool batches all offload in one step.
+- **Tighter ingress offload defaults**: `thresholdTokens` 4096 (was 12000), `errorThresholdTokens` 3072 (was 8000), `previewHeadChars` 600 (was 1200), `previewTailChars` 400 (was 600) across `DEFAULT_OFFLOAD_POLICY`, settings, DSH `cordis.patch.yml`, and DSH settings UI defaults — normal source file reads stay verbatim while large tool outputs offload.
+- **Low-ceremony context protocol**: `CONTEXT PROTOCOL` now tells the agent to update `update_task_plan` only for long multi-phase tasks and batch at chapter milestones, and to call `update_core_memory` sparingly (immutable constraints/decisions only), reducing wasted output tokens and prompt prefix-cache invalidations.
+
 ## [0.4.0] - 2027-01-02
 
 ### Sustainable Progressive-Forgetting LOD Pyramid & New KV Presets

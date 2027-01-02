@@ -34,11 +34,11 @@ test('DEFAULT_OFFLOAD_POLICY is frozen with stable defaults', () => {
 	assert.equal(Object.isFrozen(DEFAULT_OFFLOAD_POLICY), true)
 	assert.deepEqual(DEFAULT_OFFLOAD_POLICY, {
 		enabled: false,
-		thresholdTokens: 12000,
-		errorThresholdTokens: 8000,
+		thresholdTokens: 4096,
+		errorThresholdTokens: 3072,
 		hardCharLimit: 200000,
-		previewHeadChars: 1200,
-		previewTailChars: 600,
+		previewHeadChars: 600,
+		previewTailChars: 400,
 	})
 })
 
@@ -47,10 +47,10 @@ test('resolveOffloadPolicy returns a fresh object and accepts direct or nested c
 	assert.deepEqual(direct, {
 		enabled: true,
 		thresholdTokens: 500,
-		errorThresholdTokens: 8000,
+		errorThresholdTokens: 3072,
 		hardCharLimit: 200000,
-		previewHeadChars: 1200,
-		previewTailChars: 600,
+		previewHeadChars: 600,
+		previewTailChars: 400,
 	})
 	assert.notEqual(direct, DEFAULT_OFFLOAD_POLICY)
 	assert.deepEqual(Object.keys(direct).sort(), [...POLICY_KEYS].sort())
@@ -58,7 +58,7 @@ test('resolveOffloadPolicy returns a fresh object and accepts direct or nested c
 	const nested = resolveOffloadPolicy({ offload: { enabled: true, previewTailChars: 50 } })
 	assert.equal(nested.enabled, true)
 	assert.equal(nested.previewTailChars, 50)
-	assert.equal(nested.thresholdTokens, 12000)
+	assert.equal(nested.thresholdTokens, 4096)
 
 	assert.deepEqual(resolveOffloadPolicy(), DEFAULT_OFFLOAD_POLICY)
 })
@@ -70,7 +70,7 @@ test('resolveOffloadPolicy validates booleans and positive finite numbers per fi
 		errorThresholdTokens: -1,
 		hardCharLimit: Infinity,
 		previewHeadChars: NaN,
-		previewTailChars: '600',
+		previewTailChars: '400',
 	})
 	assert.deepEqual(invalid, DEFAULT_OFFLOAD_POLICY)
 
@@ -81,7 +81,7 @@ test('resolveOffloadPolicy validates booleans and positive finite numbers per fi
 	})
 	assert.equal(mixed.enabled, false)
 	assert.equal(mixed.thresholdTokens, 100)
-	assert.equal(mixed.errorThresholdTokens, 8000)
+	assert.equal(mixed.errorThresholdTokens, 3072)
 })
 
 test('isOffloadText detects the marker in strings only', () => {
@@ -302,4 +302,30 @@ test('buildOffloadPreview defaults to text.js estimateTokens and round-trips the
 	assert.equal(isOffloadText(text), false)
 	assert.equal(preview.savedTokens, 6500 - preview.previewTokens)
 	assert.ok(preview.previewTokens > 0)
+})
+
+test('DEFAULT_OFFLOAD_POLICY builds a compact preview for a ~5000-token/20KB tool result', () => {
+	const text = 'x'.repeat(20000)
+	const tokens = 5000
+	const enabled = { ...DEFAULT_OFFLOAD_POLICY, enabled: true }
+	assert.deepEqual(shouldOffload({ tokens, text, isError: false, policy: enabled }), { offload: true, reason: 'size' })
+	assert.deepEqual(shouldOffload({ tokens: 1500, text: 'y'.repeat(6000), isError: false, policy: enabled }), {
+		offload: false,
+		reason: 'below-threshold',
+	})
+
+	const preview = buildOffloadPreview({ seq: 11, name: 'bash', text, tokens, estimateTokens: estimate })
+	assert.ok(preview)
+	const lines = preview.text.split('\n')
+	assert.equal(lines[0], OFFLOAD_TAG)
+	const headIdx = lines.indexOf('--- head ---')
+	const tailIdx = lines.indexOf('--- tail ---')
+	assert.ok(headIdx > 0 && tailIdx > headIdx)
+	assert.equal(lines[headIdx + 1].length, 600)
+	assert.equal(lines[tailIdx + 1].length, 400)
+	assert.equal(preview.text.includes('x'.repeat(601)), false)
+	assert.equal(isOffloadText(preview.text), true)
+
+	const again = buildOffloadPreview({ seq: 11, name: 'bash', text, tokens, estimateTokens: estimate })
+	assert.equal(again.text, preview.text)
 })

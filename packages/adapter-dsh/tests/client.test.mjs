@@ -144,8 +144,8 @@ test('normalizeSettings fills DSH patch/core defaults from an empty config value
 	})
 	assert.deepEqual(draft.offload, {
 		enabled: true,
-		thresholdTokens: 12000,
-		errorThresholdTokens: 8000,
+		thresholdTokens: 4096,
+		errorThresholdTokens: 3072,
 		hardCharLimit: 200000,
 	})
 	assert.equal(draft.recall.enabled, true)

@@ -267,8 +267,8 @@ export function createDefaultDraft(): SettingsDraft {
 		},
 		offload: {
 			enabled: true,
-			thresholdTokens: 12000,
-			errorThresholdTokens: 8000,
+			thresholdTokens: 4096,
+			errorThresholdTokens: 3072,
 			hardCharLimit: 200000,
 		},
 		recall: {
@@ -467,8 +467,8 @@ export function normalizeSettings(value: unknown): NormalizedSettings {
 		},
 		offload: {
 			enabled: booleanOr(offloadRaw.enabled, true),
-			thresholdTokens: positiveOr(offloadRaw.thresholdTokens, 12000),
-			errorThresholdTokens: positiveOr(offloadRaw.errorThresholdTokens, 8000),
+			thresholdTokens: positiveOr(offloadRaw.thresholdTokens, 4096),
+			errorThresholdTokens: positiveOr(offloadRaw.errorThresholdTokens, 3072),
 			hardCharLimit: positiveOr(offloadRaw.hardCharLimit, 200000),
 		},
 		recall: {

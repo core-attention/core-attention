@@ -231,8 +231,8 @@ export interface ResolveSettingsOptions {
 
 const OFFLOAD_DEFAULTS: Readonly<ResolvedOffloadSettings> = Object.freeze({
 	enabled: false,
-	thresholdTokens: 12000,
-	errorThresholdTokens: 8000,
+	thresholdTokens: 4096,
+	errorThresholdTokens: 3072,
 	hardCharLimit: 200000,
 })
 
