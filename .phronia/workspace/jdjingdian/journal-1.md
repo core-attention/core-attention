@@ -93,3 +93,41 @@ Implemented the DSH settings page (three tabs, simple/advanced modes), runtime c
 ### Status
 
 [OK] **Completed**
+
+
+## Session 4: Recall 注入自反馈修复与任务计划感知语义压缩
+<!-- phronia-session: v=2 fp=69d80fcce449d2a5 -->
+
+**Date**: 2027-01-02
+**Task**: Recall 注入自反馈修复与任务计划感知语义压缩
+**Branch**: `main`
+
+### Summary
+
+修复 Channel-1 recall 自反馈循环与 LIGHT 死重，新增任务计划分段感知的语义压缩（方案 A，oldest-first，整章优先），并通过 DSH 0.4 全量基准（含 dsh-live-compact 1.4.4 与 ultra_clean）验证。
+
+### Main Changes
+
+- recall injected 标记/查询过滤/LogIndex 排除/surface 命中过滤/top-hit 上限；recall 块归 work/recall；planOverBudgetDemote 兜底
+- update_task_plan 工具 + PlanStore + 协议提示词 + planSemanticTransition + 语义摘要锚点
+- benchmarks: DSH 0.4 日志解析与 recall 自反馈不变量检测（benchmarks 仓库 bd3af51）
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `873c334` | fix(compaction): fix recall injection loop and add task-plan-aware semantic compaction |
+| `18a4c13` | chore(task): record planning artifacts for dynamic-section-compaction |
+
+### Testing
+
+- [OK] pnpm check: core 130 / runtime 53 / cli 7 / retriever-hybrid 11 / conformance 7 / dsh 67，275 tests 全绿
+- [OK] benchmarks selftests + 23 unittest；smoke_clean/ultra_clean/pilot24 live 全通过（B/D 均 12/12、21/21）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 修复 tryLocalFold cap/budget 失配导致的 2 次 LLM fallback；评估窗口感知 preset 自动选择
