@@ -1285,7 +1285,11 @@ export class AttentionOrchestrator {
 			const latest = this._latestUserQuery(host.log)
 			if (!latest) return
 			const win = this.windowFor(host.sessionId)
-			const transitionCount = (win.stats.demotions ?? 0) + (win.stats.merges ?? 0) + (win.stats.offloads ?? 0)
+			// Only re-evaluate Channel-1 recall on a new user message or an actual
+			// pyramid compaction (demote/merge). Routine ingress tool offloads do not
+			// compact prior work out of the window and must not re-inject recall blocks
+			// on every tool step.
+			const transitionCount = (win.stats.demotions ?? 0) + (win.stats.merges ?? 0)
 			const prev = this._recallTriggers.get(host.sessionId)
 			if (prev && prev.userSeq === latest.seq && prev.transitionCount === transitionCount) return
 			this._recallTriggers.set(host.sessionId, { userSeq: latest.seq, transitionCount })

@@ -343,6 +343,13 @@ test('applyPreset and restorePresetWindow sync window values and custom-window d
 
 	const edited = { ...tight, window: { ...tight.window, work: 20000 } }
 	assert.equal(isPresetSelected(edited, 'tight'), false)
+
+	// Switching to a larger preset clears a stale stopLineTokens below the new cap back to 0 (auto).
+	const legacy = normalizeSettings({ preset: 'fusion', guards: { stopLineTokens: 131072 } }).draft
+	const upgraded = applyPreset(legacy, 'ultra')
+	assert.equal(upgraded.guards.stopLineTokens, 0, 'legacy 131072 stop line resets to auto for ultra 245K')
+	const highExplicit = normalizeSettings({ preset: 'fusion', guards: { stopLineTokens: 500000 } }).draft
+	assert.equal(applyPreset(highExplicit, 'ultra').guards.stopLineTokens, 500000, 'stop line above cap is preserved')
 	assert.equal(isWindowCustom(edited, undefined, false), true)
 	assert.equal(matchingPreset(edited.window), null)
 	const restored = restorePresetWindow(edited)

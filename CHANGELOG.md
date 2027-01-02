@@ -2,6 +2,12 @@
 
 All notable changes to Core Attention will be documented in this file.
 
+## [0.4.2] - 2027-01-02
+
+### Recall Gate & Settings Upgrade Polish
+- **Fixed Channel-1 recall re-injection on routine ingress offloads (`@core-attention/runtime`)**: `_injectRecallBlock` now keys its per-turn refresh gate on `demotions + merges` only (excluding `offloads`), eliminating duplicate Channel-1 recall blocks during high-volume tool-output streams while still refreshing on new user messages or pyramid transitions.
+- **Auto-clear stale `stopLineTokens` on preset upgrade (`@core-attention/dsh`)**: selecting a preset whose cap exceeds a persisted `guards.stopLineTokens` (e.g. legacy `v0.3.0` default `131072` when moving to `long` or `ultra`) automatically resets `guards.stopLineTokens` to `0` (auto-derived from model window) in the Settings UI.
+
 ## [0.4.1] - 2027-01-02
 
 ### Offload-Before-Prune, Tighter Ingress Offload Defaults & Low-Ceremony Context Protocol

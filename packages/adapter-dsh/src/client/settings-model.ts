@@ -621,10 +621,18 @@ export function isPresetSelected(draft: SettingsDraft, preset: BudgetPresetName)
 
 /** Apply a preset profile to the draft (window values sync immediately). */
 export function applyPreset(draft: SettingsDraft, preset: BudgetPresetName): SettingsDraft {
+	const profile = PRESET_PROFILES[preset]
+	// Clear a stale stopLineTokens that sits below the new preset cap (e.g. legacy
+	// v0.3.0 default 131072 when upgrading to long 164K or ultra 245K) back to 0 (auto).
+	const guards =
+		draft.guards.stopLineTokens > 0 && draft.guards.stopLineTokens < profile.total
+			? { ...draft.guards, stopLineTokens: 0 }
+			: draft.guards
 	return {
 		...draft,
 		preset,
-		window: cloneWindow(PRESET_PROFILES[preset].window),
+		window: cloneWindow(profile.window),
+		guards,
 	}
 }
 

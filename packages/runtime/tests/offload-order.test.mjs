@@ -181,4 +181,63 @@ describe('@core-attention/runtime offload-before-prune ordering', () => {
 		await orch8.handlePressure(host8)
 		assert.equal(host8.commits.filter((c) => c.kind === 'offload').length, 8)
 	})
+
+	it('does not re-trigger Channel-1 recall injection on routine ingress offloads within the same user turn', async () => {
+		const settings = resolveSettings(
+			{
+				preset: 'ultra',
+				offload: { enabled: true, thresholdTokens: 4096, errorThresholdTokens: 3072 },
+				recall: { enabled: true, topK: 8, injectTopK: 2, maxBlockTokens: 512 },
+				ledger: { enabled: false },
+			},
+			{},
+		)
+		const orch = new AttentionOrchestrator({ settings })
+		let recallInjections = 0
+		const events = [
+			{ seq: 0, kind: 'assistant/message', text: 'Archived alpha-signal diagnostic context for recall.' },
+			{ seq: 1, kind: 'user/message', text: 'inspect alpha-signal across shards' },
+		]
+		const surface = [{ seq: 1, tokens: 100, kind: 'work', tier: null, type: 'user/message' }]
+		const host = {
+			sessionId: 'offload-no-recall-loop',
+			log: {
+				id: 'offload-no-recall-loop',
+				get length() {
+					return events.length
+				},
+				eventAt: (seq) => events[seq] ?? null,
+			},
+			classifySurface: () => surface.map((n) => ({ ...n })),
+			isBalancedBefore: () => true,
+			isBalancedAfter: () => true,
+			injectRecallBlock: () => {
+				recallInjections += 1
+			},
+			commitSpan: async (request) => {
+				if (request.kind === 'offload') {
+					const idx = surface.findIndex((n) => n.seq === request.seq)
+					if (idx >= 0) surface[idx] = { ...surface[idx], tokens: 300, type: 'offload' }
+					return { shadowedTokenCount: request.shadowedTokens }
+				}
+				return { shadowedTokenCount: 0 }
+			},
+		}
+
+		for (let i = 0; i < 5; i += 1) {
+			const seq = events.length
+			events.push({
+				seq,
+				kind: 'tool/result',
+				name: 'bash',
+				text: `shard-${i} alpha-signal ${'z'.repeat(20000)}`,
+				isError: false,
+			})
+			surface.push({ seq, tokens: 6000, kind: 'work', tier: null, type: 'tool/result' })
+			await orch.handlePressure(host)
+		}
+
+		assert.equal(orch.windowFor('offload-no-recall-loop').stats.offloads, 5)
+		assert.equal(recallInjections, 1, 'Channel-1 recall fires once per user turn, not once per offload')
+	})
 })
