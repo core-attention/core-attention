@@ -33,6 +33,16 @@
       "last_error": null,
       "log_ref": ".phronia/.runtime/integration-logs/section-aware-compaction-2027-01-02T05-40-26-038Z.log",
       "updated_at": "2027-01-02T05:40:32.199Z"
+    },
+    "spec_sync": {
+      "status": "synced",
+      "commit": "108e0dbc2dcefc2dfca611d1ecab18a90218cead",
+      "synced_at": "2027-01-02T05:41:33.610Z",
+      "refs": [
+        ".phronia/tasks/01-02-recall-compaction-fixes",
+        ".phronia/tasks/01-02-section-aware-compaction"
+      ],
+      "mode": "agent"
     }
   }
 }
