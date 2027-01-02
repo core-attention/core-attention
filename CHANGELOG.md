@@ -2,7 +2,7 @@
 
 All notable changes to Core Attention will be documented in this file.
 
-## [Unreleased]
+## [0.3.0] - 2027-01-02
 
 ### Recall Hygiene & Budget Convergence Fixes
 - Fixed Channel-1 recall self-feedback on DSH: injected `compact-checkpoint` / recall messages are marked `injected`, skipped by `_latestUserQuery` and `LogIndex`, and recall hits still present on the active surface are filtered out (no more per-step injection loops or recursive block growth).
